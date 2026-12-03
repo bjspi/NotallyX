@@ -16,6 +16,7 @@ import com.philkes.notallyx.R
 import com.philkes.notallyx.data.imports.google.GoogleKeepImporterTest.Companion.createBaseNote
 import com.philkes.notallyx.data.model.ListItem
 import com.philkes.notallyx.data.model.Type
+import com.philkes.notallyx.presentation.viewmodel.preference.ListItemSort
 import com.philkes.notallyx.test.app
 import com.philkes.notallyx.test.database
 import kotlinx.coroutines.Dispatchers
@@ -227,13 +228,53 @@ class WidgetListEditsTest {
     }
 
     @Test
+    fun checkedEntriesAreShownBelowTheAddRowLikeInTheEditor() {
+        val items =
+            listOf(
+                item("Milk", order = 0, checked = true).apply { checkedTimestamp = 10L },
+                item("Eggs", order = 1, isChild = true, checked = true),
+                item("Call bank", order = 2),
+                item("Pay rent", order = 3, checked = true).apply { checkedTimestamp = 20L },
+                item("Water plants", order = 4),
+            )
+        val add = WidgetListEdits.ADD_ROW
+        // A checked entry in the middle moves down just like the last one, with its children
+        assertEquals(
+            listOf(2, 4, add, 0, 1, 3),
+            WidgetListEdits.displayRows(items, ListItemSort.AUTO_SORT_BY_CHECKED),
+        )
+        assertEquals(
+            listOf(2, 4, add, 3, 0, 1),
+            WidgetListEdits.displayRows(items, ListItemSort.AUTO_SORT_BY_CHECKED_TIMESTAMP),
+        )
+        // Without auto sorting every entry keeps its place above "Add item"
+        assertEquals(
+            listOf(0, 1, 2, 3, 4, add),
+            WidgetListEdits.displayRows(items, ListItemSort.NO_AUTO_SORT),
+        )
+        // Children stay directly below their unchecked parent
+        assertEquals(
+            listOf(0, 1, add),
+            WidgetListEdits.displayRows(todo.take(2), ListItemSort.AUTO_SORT_BY_CHECKED),
+        )
+    }
+
+    @Test
     fun widgetShowsTrashForCheckedEntriesAndTheAddRowBelowTheUncheckedOnes() {
+        // "Call bank" is checked in the middle and must still be shown below "Add item"
+        val shown =
+            listOf(
+                item("Milk", order = 0),
+                item("Eggs", order = 1, isChild = true),
+                item("Call bank", order = 2, checked = true),
+                item("Pay rent", order = 3),
+            )
         val id =
             runBlocking(Dispatchers.IO) {
                 database
                     .getBaseNoteDao()
                     .insert(
-                        createBaseNote(title = "Short-term to-do", type = Type.LIST, items = todo)
+                        createBaseNote(title = "Short-term to-do", type = Type.LIST, items = shown)
                     )
             }
         try {
@@ -242,7 +283,7 @@ class WidgetListEditsTest {
                     setTheme(R.style.AppTheme)
                 }
             val factory = WidgetFactory(app, id).apply { onDataSetChanged() }
-            assertEquals(todo.size + 1, factory.count)
+            assertEquals(shown.size + 1, factory.count)
             val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
             val rows =
                 (0 until factory.count).map { position ->
@@ -255,11 +296,20 @@ class WidgetListEditsTest {
                 app.getString(R.string.add_item),
                 rows[3].findViewById<TextView>(R.id.AddItemText).text.toString(),
             )
+            val texts =
+                listOf(0, 1, 2, 4).map { position ->
+                    rows[position].findViewById<TextView>(R.id.CheckBoxText).text.toString()
+                }
+            assertEquals(listOf("Milk", "Eggs", "Pay rent", "Call bank"), texts)
             val trashVisible =
                 listOf(0, 1, 2, 4).map { position ->
                     rows[position].findViewById<View>(R.id.DeleteItem).visibility == View.VISIBLE
                 }
             assertEquals(listOf(false, false, false, true), trashVisible)
+            assertEquals(
+                View.VISIBLE,
+                rows[3].findViewById<View>(R.id.AddItemDivider).visibility,
+            )
 
             val root = FrameLayout(activity)
             root.addView(

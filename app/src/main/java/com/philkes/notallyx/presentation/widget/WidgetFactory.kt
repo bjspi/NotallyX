@@ -15,7 +15,6 @@ import com.philkes.notallyx.data.model.ListItem
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.presentation.view.note.renderedBody
 import com.philkes.notallyx.presentation.viewmodel.preference.NotallyXPreferences
-import com.philkes.notallyx.presentation.viewmodel.preference.autoSortByCheckedEnabled
 import com.philkes.notallyx.presentation.viewmodel.preference.displayBodySize
 import com.philkes.notallyx.presentation.viewmodel.preference.markdownBlankLineScale
 import com.philkes.notallyx.presentation.widget.WidgetProvider.Companion.extractWidgetColors
@@ -33,8 +32,8 @@ class WidgetFactory(
 ) : RemoteViewsService.RemoteViewsFactory, KoinComponent {
 
     private var baseNote: BaseNote? = null
-    /** Row of the "Add item" entry within a list, see [WidgetListEdits.addPosition]. */
-    private var addItemPosition = 0
+    /** Rows of a list as stored item positions, see [WidgetListEdits.displayRows]. */
+    private var rows = emptyList<Int>()
     private var database: NotallyDatabase? = null
     private val preferences: NotallyXPreferences by inject()
 
@@ -51,7 +50,7 @@ class WidgetFactory(
         return if (copy != null) {
             when (copy.type) {
                 Type.NOTE -> if (copy.body.isEmpty()) 0 else 1
-                Type.LIST -> copy.items.size + 1
+                Type.LIST -> rows.size
             }
         } else 0
     }
@@ -59,10 +58,10 @@ class WidgetFactory(
     override fun onDataSetChanged() {
         database = NotallyDatabase.getDatabase(app).value
         baseNote = database?.getBaseNoteDao()?.get(id)
-        addItemPosition =
+        rows =
             baseNote?.let {
-                WidgetListEdits.addPosition(it.items, preferences.autoSortByCheckedEnabled)
-            } ?: 0
+                WidgetListEdits.displayRows(it.items, preferences.listItemSorting.value)
+            } ?: emptyList()
     }
 
     override fun getViewAt(position: Int): RemoteViews {
@@ -72,10 +71,11 @@ class WidgetFactory(
         return when (copy.type) {
             Type.NOTE -> getNoteView(copy)
             Type.LIST ->
-                when {
-                    position == addItemPosition -> getAddItemView(copy)
-                    position < addItemPosition -> getListItemView(position, copy)
-                    else -> getListItemView(position - 1, copy)
+                when (val row = rows.getOrNull(position)) {
+                    // A stale position while the list changes renders as "Add item"
+                    null,
+                    WidgetListEdits.ADD_ROW -> getAddItemView(copy)
+                    else -> getListItemView(row, copy)
                 }
         }
     }
@@ -155,6 +155,12 @@ class WidgetFactory(
             setTextColor(R.id.AddItemText, controlsColor)
             setImageViewColor(R.id.AddItemIcon, controlsColor)
             setOnClickFillInIntent(R.id.AddItem, getWidgetAddItemIntent(list.id))
+            // Separates the checked entries sorted below, like in the editor
+            val hasCheckedBelow = rows.lastOrNull() != WidgetListEdits.ADD_ROW
+            setViewVisibility(R.id.AddItemDivider, if (hasCheckedBelow) View.VISIBLE else View.GONE)
+            if (hasCheckedBelow) {
+                setInt(R.id.AddItemDivider, "setBackgroundColor", controlsColor)
+            }
         }
     }
 

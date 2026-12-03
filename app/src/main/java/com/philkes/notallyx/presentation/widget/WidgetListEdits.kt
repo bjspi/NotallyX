@@ -7,15 +7,18 @@ import com.philkes.notallyx.data.model.ListItem
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.presentation.view.note.listitem.findChildrenPositions
 import com.philkes.notallyx.presentation.view.note.listitem.findParentPosition
+import com.philkes.notallyx.presentation.viewmodel.preference.ListItemSort
 import com.philkes.notallyx.presentation.viewmodel.preference.NotallyXPreferences
+import com.philkes.notallyx.presentation.viewmodel.preference.isAutoSortChecked
 import com.philkes.notallyx.utils.onNoteSaved
 import com.philkes.notallyx.utils.uniqueCurrentMillis
 
 /**
  * Edits of a stored list that the widget applies directly, without opening the list editor.
  *
- * The widget shows the stored items in their stored order. The editor normalizes ids, orders and
- * parent states again when it loads the list, so these edits only keep the stored list valid.
+ * The widget shows the stored items in the order of [displayRows]. The editor normalizes ids,
+ * orders and parent states again when it loads the list, so these edits only keep the stored list
+ * valid.
  */
 internal object WidgetListEdits {
 
@@ -28,6 +31,31 @@ internal object WidgetListEdits {
         val lastUnchecked = items.indexOfLast { !it.isChild && !it.checked }
         if (lastUnchecked == -1) return 0
         return lastUnchecked + 1 + items.findChildrenPositions(lastUnchecked).size
+    }
+
+    /** Row of the "Add item" entry in [displayRows]. */
+    const val ADD_ROW = -1
+
+    /**
+     * The widget rows as stored item positions, with [ADD_ROW] for "Add item".
+     *
+     * Like the editor, checked entries are sorted below "Add item" when [sort] auto sorts them:
+     * unchecked entries keep their stored order, checked entries follow in stored order or, for
+     * [ListItemSort.AUTO_SORT_BY_CHECKED_TIMESTAMP], most recently checked first. Children always
+     * stay with their parent.
+     */
+    fun displayRows(items: List<ListItem>, sort: ListItemSort): List<Int> {
+        if (!sort.isAutoSortChecked) return items.indices.toList() + ADD_ROW
+        val groups =
+            items.indices
+                .filter { !items[it].isChild }
+                .map { listOf(it) + items.findChildrenPositions(it) }
+        val (checked, unchecked) = groups.partition { items[it.first()].checked }
+        val sortedChecked =
+            if (sort == ListItemSort.AUTO_SORT_BY_CHECKED_TIMESTAMP) {
+                checked.sortedByDescending { items[it.first()].checkedTimestamp ?: 0L }
+            } else checked
+        return unchecked.flatten() + ADD_ROW + sortedChecked.flatten()
     }
 
     /** Adds unchecked top-level entries at [addPosition], or returns null if none are given. */

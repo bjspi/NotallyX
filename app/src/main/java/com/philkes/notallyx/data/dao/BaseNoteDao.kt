@@ -23,8 +23,16 @@ import com.philkes.notallyx.presentation.getQuantityString
 import com.philkes.notallyx.presentation.showToast
 import com.philkes.notallyx.utils.charLimit
 import com.philkes.notallyx.utils.log
+import com.philkes.notallyx.utils.uniqueCurrentMillis
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+
+/** Also keeps the checked timestamp in sync, which sorts checked entries by checked time. */
+private fun ListItem.setChecked(checked: Boolean) {
+    if (this.checked == checked) return
+    this.checked = checked
+    checkedTimestamp = if (checked) uniqueCurrentMillis() else null
+}
 
 data class NoteIdReminder(val id: Long, val reminders: List<Reminder>)
 
@@ -280,7 +288,7 @@ interface BaseNoteDao {
     suspend fun updateChecked(id: Long, position: Int, checked: Boolean) {
         val items =
             requireNotNull(get(id), { "updateChecked: Note with id '$id' does not exist" }).items
-        items[position].checked = checked
+        items[position].setChecked(checked)
         updateItems(id, items)
     }
 
@@ -288,7 +296,7 @@ interface BaseNoteDao {
     suspend fun updateChecked(id: Long, positions: List<Int>, checked: Boolean) {
         val items =
             requireNotNull(get(id), { "updateChecked: Note with id '$id' does not exist" }).items
-        positions.forEach { position -> items[position].checked = checked }
+        positions.forEach { position -> items[position].setChecked(checked) }
         updateItems(id, items)
     }
 
