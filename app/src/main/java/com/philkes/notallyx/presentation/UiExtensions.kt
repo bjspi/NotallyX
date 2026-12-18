@@ -98,6 +98,9 @@ import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.data.model.Header
 import com.philkes.notallyx.data.model.Item
+import com.philkes.notallyx.data.model.SECTION_ARCHIVED
+import com.philkes.notallyx.data.model.SECTION_OTHERS
+import com.philkes.notallyx.data.model.SECTION_PINNED
 import com.philkes.notallyx.data.model.SpanRepresentation
 import com.philkes.notallyx.data.model.findNextNotificationDate
 import com.philkes.notallyx.data.model.haveAnyRepetition
@@ -1222,9 +1225,9 @@ fun Context.exportedText(notesAndAttachments: NotesAndAttachments) =
     "${getString(R.string.exported)} ${notesAndAttachments.first} ${if(notesAndAttachments.first == 1) getString(R.string.note) else getString(R.string.notes)} (${notesAndAttachments.second} ${getQuantityString(R.plurals.attachments, notesAndAttachments.second)})"
 
 fun Context.createItemsFromNotes(list: List<BaseNote>): List<Item> {
-    val pinned by lazy { Header(getString(R.string.pinned)) }
-    val others by lazy { Header(getString(R.string.others)) }
-    val archived by lazy { Header(getString(R.string.archived)) }
+    val pinned by lazy { Header(getString(R.string.pinned), SECTION_PINNED) }
+    val others by lazy { Header(getString(R.string.others), SECTION_OTHERS) }
+    val archived by lazy { Header(getString(R.string.archived), SECTION_ARCHIVED) }
     if (list.isEmpty()) {
         return list
     } else {

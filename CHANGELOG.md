@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased (fork)
+
+### Added Features
+
+- Table of contents for Markdown notes: **Show table of contents** in the note menu lists the top two heading levels above the text, and tapping an entry jumps to the chapter
+- Home-screen widget shows the table of contents of a Markdown note; tapping a chapter shows the note from there
+- Home-screen widget opens links: tapping a line with a single link opens it
+- Plain-text URLs starting with `http://`, `https://` or `www.` become links in Markdown previews
+- URLs typed into rich-text notes become links after a space or line break, like pasted URLs
+
+### Fixed Bugs
+
+- Links in the Markdown preview could only be opened in read-only mode; in edit mode a tap opened the source instead
+- URLs typed earlier without a link could not be tapped in read-only rich-text notes
+- Notes in the grid overview jumped between columns while scrolling, because Markdown previews changed their height after appearing
+- Switching a note between read-only and edit mode, pinning, coloring or archiving it changed its modified date and moved it when sorting by modified date
+- Notes with equal sort values swapped places on refresh, and the section headers could end up between the wrong notes
+- The overview scrolled to notes that only moved because of their sorting
+
 ## [v7.11.4](https://github.com/Crustack/NotallyX/tree/v7.11.4) (2026-10-28)
 
 [Full Changelog](https://github.com/Crustack/NotallyX/compare/v7.11.3...v7.11.4)

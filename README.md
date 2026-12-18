@@ -12,6 +12,13 @@
 - The list and grid overviews, the opened note, and the home-screen widget render Markdown. Previews support headings, subheadings, nested and numbered lists, inline formatting, quotes, task checkboxes, and code with a subtle background. [Grid preview](app/src/screenshots/ScreenshotTests/markdownNote/grid.png)
 - Tap directly in the text of an editable Markdown note to edit its source. Press Enter once for a line break and twice for a blank line. Closing the keyboard restores the rendered preview.
 - Imported Markdown text notes retain their source. Markdown files containing only task entries can be imported as checklists. Exporting a Markdown note as `.md` preserves its source.
+- Choose **Show table of contents** in a Markdown note’s menu to list its top two heading levels above the text. Tap an entry to jump to that chapter. The setting is remembered for each note on this device but not stored in backups.
+- URLs written as plain text that start with `http://`, `https://` or `www.` become links in the preview, except inside code.
+
+### Links
+
+- Tap a link in the Markdown preview to open or copy it, in read-only and edit mode alike. Tapping elsewhere in the text still opens the source for editing.
+- URLs you type into a rich-text note become links as soon as you type a space or a line break, just like pasted URLs. In read-only mode, URLs typed earlier without a link can be tapped as well.
 
 ### Home-screen widget
 
@@ -20,6 +27,8 @@
 - In the **Select note** list, each row has a color stripe based on its note and a lightly tinted background that alternates between rows. The **home icon** in the list header opens the main notes overview.
 - Tap the **Voice+ microphone** to record. Android may ask for microphone permission the first time. The widget shows the elapsed time. **Stop** attaches the M4A recording to the note that was selected when recording began, even if you switch the widget to a different note mid-recording.
 - Tap the **trash icon** while recording to open a confirmation dialog. **Discard** ends the recording without attaching it. **Cancel** keeps it running.
+- Tap a line with a link to open it, or the note link it points to. Lines with several links and the rest of the text open the note.
+- When a Markdown note shows its table of contents, the widget lists it at the top. Tap a chapter to show the note from there. **↑ Back to contents** at the top returns to the whole note.
 
 ### ADB access
 
@@ -54,6 +63,8 @@ Full guide: [ADB access](documentation/docs/features/adb-access.md).
 
 ### Appearance
 
+- In the grid overview, notes keep their column while you scroll. Markdown previews no longer change height after they appear.
+- Switching a note between read-only and edit mode, pinning, coloring or archiving it keeps its modified date. Sorting by modified date only moves notes you actually edited. Notes with the same date keep a fixed order, the **Pinned**, **Others** and **Archived** headers stay above their notes, and the overview scrolls only to newly created notes.
 - **Settings → Appearance → Blank line height in Markdown** sets how tall blank lines appear in rendered Markdown, from hidden to a full text line.
 - Turn on **Settings → Appearance → Lined notes** to add faint horizontal lines to the text in opened notes. The lines follow wrapped and blank lines in both the Markdown preview and the editor.
 - Select `dd.MM.yyyy` for dates such as `18.11.2026`. The overview and the opened-note view each have their own setting under **Settings → Appearance**.

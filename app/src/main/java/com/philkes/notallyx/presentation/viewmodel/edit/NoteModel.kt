@@ -416,6 +416,25 @@ open class NoteModel(
         return getBaseNote() != originalNote
     }
 
+    /**
+     * Whether what the note says changed since it was loaded or saved. Viewing it in another mode,
+     * pinning, coloring or moving it is no edit and keeps its modified date, so the overview does
+     * not reorder notes that were only looked at.
+     */
+    fun hasContentChanges(): Boolean {
+        val original = originalNote ?: return true
+        val note = getBaseNote()
+        return note.copy(
+            folder = original.folder,
+            color = original.color,
+            pinned = original.pinned,
+            timestamp = original.timestamp,
+            modifiedTimestamp = original.modifiedTimestamp,
+            viewMode = original.viewMode,
+            isPinnedToStatus = original.isPinnedToStatus,
+        ) != original.copy(items = original.items.filter { item -> item.body.isNotEmpty() })
+    }
+
     private suspend fun updateImages() {
         withContext(Dispatchers.IO) {
             baseNoteDao?.updateImages(id, images.value) ?: throw DatabaseNotConnectedException()

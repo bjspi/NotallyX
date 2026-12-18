@@ -5,6 +5,7 @@ import androidx.recyclerview.widget.SortedListAdapterCallback
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.Header
 import com.philkes.notallyx.data.model.Item
+import com.philkes.notallyx.data.model.section
 import com.philkes.notallyx.presentation.viewmodel.preference.SortDirection
 
 abstract class ItemSort(
@@ -14,17 +15,22 @@ abstract class ItemSort(
 
     abstract fun compare(note1: BaseNote, note2: BaseNote, sortDirection: SortDirection): Int
 
+    /**
+     * Orders by section with its header first, then by the chosen sorting. Equal notes fall back to
+     * their ID, so they never swap places when the list is refreshed.
+     */
     override fun compare(item1: Item?, item2: Item?): Int {
+        if (item1 == null || item2 == null) return compareValues(item1 != null, item2 != null)
+        val sectionCompare = item1.section.compareTo(item2.section)
+        if (sectionCompare != 0) return sectionCompare
         return when {
-            item1 == null && item2 == null -> 0
-            item1 == null && item2 != null -> -1
-            item1 != null && item2 == null -> 1
-            item1 is BaseNote && item2 is BaseNote -> {
-                val pinnedCompare = item1.pinned.compareTo(item2.pinned) * -1
-                return if (pinnedCompare != 0) pinnedCompare
-                else compare(item1, item2, sortDirection)
-            }
             item1 is Header && item2 is Header -> 0
+            item1 is Header -> -1
+            item2 is Header -> 1
+            item1 is BaseNote && item2 is BaseNote -> {
+                val sort = compare(item1, item2, sortDirection)
+                if (sort != 0) sort else item2.id.compareTo(item1.id)
+            }
             else -> 0
         }
     }

@@ -146,9 +146,8 @@ abstract class EditActivity(private val type: Type) : LockedActivity<ActivityEdi
         }
     }
 
-    internal open fun updateModel() {
-        notallyModel.modifiedTimestamp = System.currentTimeMillis()
-    }
+    /** Copies state the views keep on their own into [notallyModel]. */
+    internal open fun updateModel() {}
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
@@ -160,6 +159,9 @@ abstract class EditActivity(private val type: Type) : LockedActivity<ActivityEdi
 
     open suspend fun saveNote(checkAutoSave: Boolean = true): Long {
         updateModel()
+        if (notallyModel.hasContentChanges()) {
+            notallyModel.modifiedTimestamp = System.currentTimeMillis()
+        }
         return notallyModel.saveNote(checkAutoSave).also {
             WidgetProvider.sendBroadcast(application, longArrayOf(it))
         }
