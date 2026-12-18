@@ -28,6 +28,7 @@ import com.philkes.notallyx.presentation.view.misc.highlightableview.Highlightab
 import com.philkes.notallyx.utils.changehistory.ChangeHistory
 import com.philkes.notallyx.utils.changehistory.EditTextState
 import com.philkes.notallyx.utils.changehistory.EditTextWithHistoryChange
+import com.philkes.notallyx.utils.findBareUrls
 import com.philkes.notallyx.utils.findWebUrls
 import com.philkes.notallyx.utils.getLatestText
 import com.philkes.notallyx.utils.isWebUrl
@@ -68,12 +69,32 @@ class StylableEditTextWithHistory(context: Context, attrs: AttributeSet) :
                                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
                                 )
                         }
+                    } else if (count == 1 && text[start].isWhitespace()) {
+                        linkTypedUrlBefore(text, start)
                     }
                 },
             ) { text: Editable ->
                 updateModel(text.clone())
             }
         this.textWatcher?.let { addTextChangedListener(it) }
+    }
+
+    /** Turns a URL typed right before the whitespace at [end] into a link, like a pasted one. */
+    private fun linkTypedUrlBefore(text: CharSequence, end: Int) {
+        var tokenStart = end
+        while (tokenStart > 0 && !text[tokenStart - 1].isWhitespace()) tokenStart--
+        if (tokenStart == end) return
+        val editable = super.getText() ?: return
+        text.findBareUrls(tokenStart until end).forEach { url ->
+            if (editable.getSpans(url.start, url.end, URLSpan::class.java).isEmpty()) {
+                editable.setSpan(
+                    URLSpan(url.url),
+                    url.start,
+                    url.end,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+            }
+        }
     }
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {

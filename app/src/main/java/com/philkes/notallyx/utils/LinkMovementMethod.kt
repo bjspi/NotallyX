@@ -4,7 +4,6 @@ import android.graphics.RectF
 import android.text.Selection
 import android.text.Spannable
 import android.text.method.ArrowKeyMovementMethod
-import android.text.style.ClickableSpan
 import android.text.style.URLSpan
 import android.view.MotionEvent
 import android.widget.TextView
@@ -12,66 +11,77 @@ import android.widget.TextView
 /**
  * Inspired by https://github.com/saket/Better-Link-Movement-Method Intercepts touch events on links
  * and dispatches them accordingly
+ *
+ * @param detectBareUrls whether URLs typed as plain text without a link are tappable as well
  */
-class LinkMovementMethod(private val onClick: (span: URLSpan) -> Unit) : ArrowKeyMovementMethod() {
+class LinkMovementMethod(
+    private val detectBareUrls: () -> Boolean = { false },
+    private val onClick: (span: URLSpan) -> Unit,
+) : ArrowKeyMovementMethod() {
+
+    /** A link under the finger: an attached [URLSpan] or one detected in plain text. */
+    private data class LinkHit(val span: URLSpan, val start: Int, val end: Int)
 
     private val touchedLineBounds = RectF()
     private var isUrlHighlighted = false
 
-    private var clickableSpanUnderTouchOnActionDown: ClickableSpan? = null
+    private var linkUnderTouchOnActionDown: LinkHit? = null
 
     override fun onTouchEvent(textView: TextView, text: Spannable, event: MotionEvent): Boolean {
         textView.autoLinkMask = 0
 
-        val linkSpanUnderTouch = findLinkSpanUnderTouch(textView, text, event)
+        val linkUnderTouch = findLinkUnderTouch(textView, text, event)
 
         if (event.action == MotionEvent.ACTION_DOWN) {
-            clickableSpanUnderTouchOnActionDown = linkSpanUnderTouch
+            linkUnderTouchOnActionDown = linkUnderTouch
         }
 
-        val touchStartedOverALinkSpan = clickableSpanUnderTouchOnActionDown != null
+        val touchStartedOverALink = linkUnderTouchOnActionDown != null
 
         return when (event.action) {
             MotionEvent.ACTION_DOWN -> {
-                if (linkSpanUnderTouch != null) {
-                    highlightUrl(linkSpanUnderTouch, text)
+                if (linkUnderTouch != null) {
+                    highlightUrl(linkUnderTouch, text)
                 }
-                touchStartedOverALinkSpan
+                touchStartedOverALink
             }
             MotionEvent.ACTION_UP -> {
-                if (
-                    touchStartedOverALinkSpan &&
-                        linkSpanUnderTouch === clickableSpanUnderTouchOnActionDown
-                ) {
-                    dispatchUrlClick(linkSpanUnderTouch)
+                val linkOnDown = linkUnderTouchOnActionDown
+                if (linkOnDown != null && linkUnderTouch.isSameLinkAs(linkOnDown)) {
+                    onClick.invoke(linkOnDown.span)
                 }
                 cleanupOnTouchUp(textView)
-                touchStartedOverALinkSpan
+                touchStartedOverALink
             }
             MotionEvent.ACTION_CANCEL -> {
                 cleanupOnTouchUp(textView)
                 false
             }
             MotionEvent.ACTION_MOVE -> {
-                if (linkSpanUnderTouch != null) {
-                    highlightUrl(linkSpanUnderTouch, text)
+                if (linkUnderTouch != null) {
+                    highlightUrl(linkUnderTouch, text)
                 } else removeUrlHighlightColor(textView)
-                touchStartedOverALinkSpan
+                touchStartedOverALink
             }
             else -> false
         }
     }
 
+    // Detected links are new objects on every event, so they match by position
+    private fun LinkHit?.isSameLinkAs(other: LinkHit): Boolean =
+        this != null && (span === other.span || (start == other.start && end == other.end))
+
     private fun cleanupOnTouchUp(textView: TextView) {
-        clickableSpanUnderTouchOnActionDown = null
+        linkUnderTouchOnActionDown = null
         removeUrlHighlightColor(textView)
     }
 
-    private fun findLinkSpanUnderTouch(
+    private fun findLinkUnderTouch(
         textView: TextView,
         text: Spannable,
         event: MotionEvent,
-    ): URLSpan? {
+    ): LinkHit? {
+        val layout = textView.layout ?: return null
         var touchX = event.x.toInt()
         var touchY = event.y.toInt()
 
@@ -81,18 +91,26 @@ class LinkMovementMethod(private val onClick: (span: URLSpan) -> Unit) : ArrowKe
         touchX += textView.scrollX
         touchY += textView.scrollY
 
-        val touchedLine = textView.layout.getLineForVertical(touchY)
-        val touchOffset = textView.layout.getOffsetForHorizontal(touchedLine, touchX.toFloat())
+        val touchedLine = layout.getLineForVertical(touchY)
+        val touchOffset = layout.getOffsetForHorizontal(touchedLine, touchX.toFloat())
 
-        touchedLineBounds.left = textView.layout.getLineLeft(touchedLine)
-        touchedLineBounds.top = textView.layout.getLineTop(touchedLine).toFloat()
-        touchedLineBounds.right = textView.layout.getLineWidth(touchedLine) + touchedLineBounds.left
-        touchedLineBounds.bottom = textView.layout.getLineBottom(touchedLine).toFloat()
+        touchedLineBounds.left = layout.getLineLeft(touchedLine)
+        touchedLineBounds.top = layout.getLineTop(touchedLine).toFloat()
+        touchedLineBounds.right = layout.getLineWidth(touchedLine) + touchedLineBounds.left
+        touchedLineBounds.bottom = layout.getLineBottom(touchedLine).toFloat()
 
-        return if (touchedLineBounds.contains(touchX.toFloat(), touchY.toFloat())) {
-            val spans = text.getSpans(touchOffset, touchOffset, URLSpan::class.java)
-            return spans.firstOrNull()
-        } else null
+        if (!touchedLineBounds.contains(touchX.toFloat(), touchY.toFloat())) return null
+        text.getSpans(touchOffset, touchOffset, URLSpan::class.java).firstOrNull()?.let {
+            return LinkHit(it, text.getSpanStart(it), text.getSpanEnd(it))
+        }
+        if (!detectBareUrls()) return null
+        // Only the touched paragraph is searched, a URL never spans a line break
+        val paragraphStart = text.lastIndexOf('\n', (touchOffset - 1).coerceAtLeast(0)) + 1
+        val paragraphEnd = text.indexOf('\n', touchOffset).let { if (it < 0) text.length else it }
+        return text
+            .findBareUrls(paragraphStart until paragraphEnd)
+            .firstOrNull { touchOffset in it.start until it.end }
+            ?.let { LinkHit(URLSpan(it.url), it.start, it.end) }
     }
 
     private fun removeUrlHighlightColor(textView: TextView) {
@@ -102,18 +120,10 @@ class LinkMovementMethod(private val onClick: (span: URLSpan) -> Unit) : ArrowKe
         }
     }
 
-    private fun highlightUrl(span: URLSpan?, text: Spannable) {
-        if (!isUrlHighlighted) {
+    private fun highlightUrl(link: LinkHit, text: Spannable) {
+        if (!isUrlHighlighted && link.start >= 0 && link.end <= text.length) {
             isUrlHighlighted = true
-            val spanStart = text.getSpanStart(span)
-            val spanEnd = text.getSpanEnd(span)
-            Selection.setSelection(text, spanStart, spanEnd)
-        }
-    }
-
-    private fun dispatchUrlClick(urlSpan: URLSpan?) {
-        if (urlSpan != null) {
-            onClick.invoke(urlSpan)
+            Selection.setSelection(text, link.start, link.end)
         }
     }
 }

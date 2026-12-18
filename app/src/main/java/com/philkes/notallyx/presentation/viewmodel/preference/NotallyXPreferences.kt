@@ -48,6 +48,8 @@ class NotallyXPreferences private constructor(private val context: ContextWrappe
     val newNotesUseMarkdown =
         BooleanPreference("widgetMarkdown", preferences, false, R.string.new_notes_use_markdown)
     val linedNotes = BooleanPreference("linedNotes", preferences, false, R.string.lined_notes)
+    /** IDs of Markdown notes that show a table of contents above their text. */
+    val markdownTocNotes = StringSetPreference("markdownTableOfContentsNotes", preferences, setOf())
     /** Height of blank lines in rendered Markdown, in percent of a regular text line. */
     val markdownBlankLineHeight =
         IntPreference(
@@ -386,6 +388,7 @@ class NotallyXPreferences private constructor(private val context: ContextWrappe
                 textSizeOverview,
                 newNotesUseMarkdown,
                 linedNotes,
+                markdownTocNotes,
                 markdownBlankLineHeight,
                 dateFormatOverview,
                 timeFormatOverview,

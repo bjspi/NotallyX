@@ -45,6 +45,39 @@ fun CharSequence?.findWebUrls(): Collection<Pair<Int, Int>> {
     } ?: listOf()
 }
 
+// Only text starting like a URL counts, so file names such as "notes.md" never become links
+private val BARE_URL = Regex("""(?:https?://|www\.)[^\s\u00A0<>"]+""", RegexOption.IGNORE_CASE)
+private const val URL_TRAILING_PUNCTUATION = ".,;:!?'\"*_"
+
+/** A URL written as plain text, [end] is exclusive. */
+data class BareUrl(val start: Int, val end: Int, val url: String)
+
+/**
+ * Finds URLs starting with `http://`, `https://` or `www.` in [range], without trailing punctuation
+ * such as the period ending a sentence.
+ */
+fun CharSequence.findBareUrls(range: IntRange = indices): List<BareUrl> {
+    if (range.isEmpty()) return emptyList()
+    val region = subSequence(range.first, range.last + 1)
+    return BARE_URL.findAll(region)
+        .mapNotNull { match ->
+            var end = match.range.last + 1
+            while (end > match.range.first) {
+                val last = region[end - 1]
+                val unbalancedParen =
+                    last == ')' &&
+                        region.subSequence(match.range.first, end).count { it == '(' } <
+                            region.subSequence(match.range.first, end).count { it == ')' }
+                if (last in URL_TRAILING_PUNCTUATION || unbalancedParen) end-- else break
+            }
+            val text = region.substring(match.range.first, end)
+            if (text.length <= "www.".length || text.endsWith("://")) return@mapNotNull null
+            val url = if (text.startsWith("www.", ignoreCase = true)) "https://$text" else text
+            BareUrl(range.first + match.range.first, range.first + end, url)
+        }
+        .toList()
+}
+
 /** Calculates the character limit for a given MB size (in worst case). */
 fun Double.charLimit(): Int {
     val totalBytes = (this * 1024 * 1024).toInt()

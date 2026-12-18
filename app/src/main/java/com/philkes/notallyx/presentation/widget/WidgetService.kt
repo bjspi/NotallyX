@@ -20,10 +20,12 @@ class WidgetService : RemoteViewsService() {
             )
         }
         val id = intent.getLongExtra(EXTRA_SELECTED_BASE_NOTE, 0)
-        return WidgetFactory(app, id)
+        return WidgetFactory(app, id, intent.getIntExtra(EXTRA_SECTION, -1))
     }
 
     companion object {
         internal const val ACTION_NOTE_CHOICES = "com.philkes.notallyx.ACTION_WIDGET_NOTE_CHOICES"
+        /** Table of contents entry a text note starts at in the widget. */
+        internal const val EXTRA_SECTION = "com.philkes.notallyx.EXTRA_WIDGET_SECTION"
     }
 }

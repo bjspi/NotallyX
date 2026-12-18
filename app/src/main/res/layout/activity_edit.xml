@@ -196,6 +196,17 @@
                     android:textAppearance="?attr/textAppearanceBodyLarge" />
 
                 <TextView
+                    android:id="@+id/TableOfContents"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingStart="24dp"
+                    android:paddingTop="16dp"
+                    android:paddingEnd="24dp"
+                    android:lineSpacingMultiplier="1.3"
+                    android:textAppearance="?attr/textAppearanceBodyMedium"
+                    android:visibility="gone" />
+
+                <TextView
                     android:id="@+id/MarkdownPreview"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

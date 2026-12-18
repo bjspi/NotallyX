@@ -11,4 +11,8 @@
     <string name="lined_notes_description">In geöffneten Textnotizen werden Linien unter den Textzeilen angezeigt.</string>
     <string name="markdown_blank_line_height">Höhe von Leerzeilen in Markdown (%)</string>
     <string name="markdown_blank_line_height_description">Höhe von Leerzeilen in Markdown-Vorschau, Übersicht und Widget, relativ zu einer Textzeile. Bei 0 entfallen Leerzeilen.</string>
+    <string name="table_of_contents">Inhalt</string>
+    <string name="show_table_of_contents">Inhaltsverzeichnis einblenden</string>
+    <string name="hide_table_of_contents">Inhaltsverzeichnis ausblenden</string>
+    <string name="widget_back_to_contents">↑ Zurück zum Inhalt</string>
 </resources>

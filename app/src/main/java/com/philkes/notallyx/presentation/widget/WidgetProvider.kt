@@ -4,6 +4,7 @@ import android.app.Application
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -12,6 +13,7 @@ import android.os.Build
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import com.philkes.notallyx.NotallyXApplication
 import com.philkes.notallyx.R
@@ -82,6 +84,32 @@ class WidgetProvider : AppWidgetProvider() {
             ACTION_SELECT_NOTE -> openActivity(context, intent, ConfigureWidgetActivity::class.java)
             ACTION_TOGGLE_NOTE_CHOICES,
             ACTION_PICK_WIDGET_NOTE -> handleNotePicker(context, intent)
+            ACTION_SHOW_SECTION -> showSection(context, intent)
+            ACTION_OPEN_LINK -> openLink(context, intent)
+        }
+    }
+
+    /** Shows a text note from a table of contents entry on, in every widget showing the note. */
+    private fun showSection(context: Context, intent: Intent) {
+        val app = context.applicationContext as NotallyXApplication
+        val preferences = NotallyXPreferences.getInstance(app)
+        val noteId = intent.getLongExtra(EXTRA_SELECTED_BASE_NOTE, 0)
+        val section = intent.getIntExtra(EXTRA_POSITION, -1)
+        val manager = AppWidgetManager.getInstance(context)
+        preferences.getUpdatableWidgets(longArrayOf(noteId)).forEach { (id, _) ->
+            if (section < 0) widgetSections.remove(id) else widgetSections[id] = noteId to section
+            updateWidget(app, manager, id, noteId, preferences.isLockEnabled && app.locked.value)
+        }
+    }
+
+    private fun openLink(context: Context, intent: Intent) {
+        val url = intent.getStringExtra(EXTRA_URL) ?: return
+        val view =
+            Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            context.startActivity(view)
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(context, R.string.cant_open_link, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -257,6 +285,8 @@ class WidgetProvider : AppWidgetProvider() {
     companion object {
 
         private val openNotePickers = ConcurrentHashMap<Int, Long>()
+        /** Table of contents entry each widget starts its note at, with the note it belongs to. */
+        private val widgetSections = ConcurrentHashMap<Int, Pair<Long, Int>>()
 
         fun updateWidgets(context: Context, noteIds: LongArray? = null, locked: Boolean) {
             val app = context.applicationContext as Application
@@ -302,6 +332,10 @@ class WidgetProvider : AppWidgetProvider() {
             // embedded
             val intent = Intent(context, WidgetService::class.java)
             intent.putExtra(EXTRA_SELECTED_BASE_NOTE, noteId)
+            val section = widgetSections[id]?.takeIf { it.first == noteId }?.second
+            if (section == null) widgetSections.remove(id)
+            // A different section makes a different adapter, which starts scrolled to the top
+            intent.putExtra(WidgetService.EXTRA_SECTION, section ?: -1)
             intent.embedIntentExtras()
 
             val database = NotallyDatabase.getDatabase(context).value ?: return
@@ -560,6 +594,21 @@ class WidgetProvider : AppWidgetProvider() {
             )
         }
 
+        fun getWidgetShowSectionIntent(noteId: Long, section: Int): Intent =
+            Intent().apply {
+                action = ACTION_SHOW_SECTION
+                putExtra(EXTRA_SELECTED_BASE_NOTE, noteId)
+                putExtra(EXTRA_POSITION, section)
+                data = Uri.parse(toUri(Intent.URI_INTENT_SCHEME))
+            }
+
+        fun getWidgetOpenLinkIntent(url: String): Intent =
+            Intent().apply {
+                action = ACTION_OPEN_LINK
+                putExtra(EXTRA_URL, url)
+                data = Uri.parse(toUri(Intent.URI_INTENT_SCHEME))
+            }
+
         fun getWidgetOpenNoteIntent(noteType: Type, noteId: Long): Intent {
             return Intent().setOpenNoteIntent(noteType, noteId)
         }
@@ -758,6 +807,9 @@ class WidgetProvider : AppWidgetProvider() {
         private const val ACTION_DELETE_ITEM = "com.philkes.notallyx.ACTION_WIDGET_DELETE_ITEM"
         private const val ACTION_ADD_ITEM = "com.philkes.notallyx.ACTION_WIDGET_ADD_ITEM"
         private const val EXTRA_ITEM_BODY = "com.philkes.notallyx.EXTRA_ITEM_BODY"
+        private const val ACTION_SHOW_SECTION = "com.philkes.notallyx.ACTION_WIDGET_SHOW_SECTION"
+        private const val ACTION_OPEN_LINK = "com.philkes.notallyx.ACTION_WIDGET_OPEN_LINK"
+        private const val EXTRA_URL = "com.philkes.notallyx.EXTRA_WIDGET_URL"
         private const val TAG = "WidgetProvider"
         internal const val ACTION_TOGGLE_NOTE_CHOICES =
             "com.philkes.notallyx.ACTION_TOGGLE_NOTE_CHOICES"

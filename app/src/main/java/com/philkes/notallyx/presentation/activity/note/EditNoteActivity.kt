@@ -1,10 +1,16 @@
 package com.philkes.notallyx.presentation.activity.note
 
 import android.content.Intent
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.text.SpannableString
+import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.TextPaint
+import android.text.style.ClickableSpan
+import android.text.style.LeadingMarginSpan
+import android.text.style.StyleSpan
 import android.text.style.URLSpan
 import android.view.View
 import android.view.View.GONE
@@ -40,8 +46,11 @@ import com.philkes.notallyx.presentation.view.note.NoteLinesDrawable
 import com.philkes.notallyx.presentation.view.note.TextFormattingAdapter
 import com.philkes.notallyx.presentation.view.note.action.Action
 import com.philkes.notallyx.presentation.view.note.action.AddNoteBottomSheet
+import com.philkes.notallyx.presentation.view.note.markdownHeadings
 import com.philkes.notallyx.presentation.view.note.renderMarkdown
+import com.philkes.notallyx.presentation.view.note.tableOfContents
 import com.philkes.notallyx.presentation.viewmodel.preference.markdownBlankLineScale
+import com.philkes.notallyx.presentation.widget.WidgetProvider
 import com.philkes.notallyx.presentation.withAlpha
 import com.philkes.notallyx.utils.LinkMovementMethod
 import com.philkes.notallyx.utils.copyToClipBoard
@@ -70,6 +79,8 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     private var lastPreviewTouch: Pair<Float, Float>? = null
     private var lastContentTouchY = -1f
     private var keyboardVisible = false
+    // Set when a tap opened a link, so the same tap does not also start editing the source
+    private var previewLinkTapped = false
 
     private val isMarkdown: Boolean
         get() = notallyModel.format == NoteFormat.MARKDOWN
@@ -285,7 +296,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     }
 
     override fun extraNoteActions(): List<Action> =
-        listOf(
+        listOfNotNull(
             Action(
                 R.string.note_format,
                 R.drawable.text_format,
@@ -294,8 +305,98 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             ) {
                 chooseNoteFormat()
                 true
-            }
+            },
+            if (isMarkdown) {
+                val shown = isTableOfContentsEnabled
+                Action(
+                    if (shown) R.string.hide_table_of_contents else R.string.show_table_of_contents,
+                    R.drawable.toc,
+                ) {
+                    toggleTableOfContents(!shown)
+                    true
+                }
+            } else null,
         )
+
+    private val isTableOfContentsEnabled: Boolean
+        get() =
+            notallyModel.id != 0L &&
+                notallyModel.id.toString() in preferences.markdownTocNotes.value
+
+    private fun toggleTableOfContents(show: Boolean) {
+        lifecycleScope.launch {
+            // A new note needs its ID before the setting can be remembered for it
+            if (notallyModel.id == 0L) {
+                try {
+                    saveNote()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    log("EditNoteActivity", throwable = e)
+                    showToast(R.string.note_save_failed)
+                    return@launch
+                }
+            }
+            val id = notallyModel.id.toString()
+            val notes = preferences.markdownTocNotes.value
+            preferences.markdownTocNotes.save(if (show) notes + id else notes - id)
+            updateTableOfContents()
+            WidgetProvider.sendBroadcast(application, longArrayOf(notallyModel.id))
+        }
+    }
+
+    /** Shows the top two heading levels of the rendered Markdown above the note's text. */
+    private fun updateTableOfContents() {
+        val toc = binding.TableOfContents
+        val headings =
+            if (binding.MarkdownPreview.isVisible && isTableOfContentsEnabled) {
+                renderedMarkdown.markdownHeadings()
+            } else emptyList()
+        val entries = headings.tableOfContents()
+        val topLevel = entries.minOfOrNull { it.level }
+        toc.isVisible = entries.isNotEmpty()
+        if (entries.isEmpty()) {
+            toc.text = null
+            return
+        }
+        val text = SpannableStringBuilder()
+        text.append(getString(R.string.table_of_contents))
+        text.setSpan(StyleSpan(Typeface.BOLD), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        entries.forEach { heading ->
+            text.append('\n')
+            val start = text.length
+            text.append(heading.title)
+            text.setSpan(
+                object : ClickableSpan() {
+                    override fun onClick(widget: View) = scrollToPreviewOffset(heading.start)
+
+                    // Keeps the note's text color instead of the link color
+                    override fun updateDrawState(ds: TextPaint) {
+                        ds.isUnderlineText = false
+                    }
+                },
+                start,
+                text.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+            if (heading.level > topLevel!!) {
+                text.setSpan(
+                    LeadingMarginSpan.Standard(16.dp),
+                    start,
+                    text.length,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+            }
+        }
+        toc.text = text
+        toc.movementMethod = android.text.method.LinkMovementMethod.getInstance()
+    }
+
+    private fun scrollToPreviewOffset(offset: Int) {
+        val layout = binding.MarkdownPreview.layout ?: return
+        val line = layout.getLineForOffset(offset.coerceIn(0, layout.text.length))
+        binding.ScrollView.smoothScrollTo(0, binding.MarkdownPreview.top + layout.getLineTop(line))
+    }
 
     private fun chooseNoteFormat() {
         val formats = NoteFormat.entries
@@ -352,6 +453,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                 // Unchanged source: show the cached rendering at once so the scroll position stays
                 markdownPreviewJob?.cancel()
                 binding.MarkdownPreview.text = renderedMarkdown
+                updateTableOfContents()
                 if (isInSearchMode()) updateSearchResults(search.query)
                 binding.MarkdownPreview.doOnLayout { updateJumpButtonsVisibility() }
                 return
@@ -369,6 +471,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                 renderedMarkdown = rendered
                 searchResultIndices = emptyList()
                 binding.MarkdownPreview.text = rendered
+                updateTableOfContents()
                 if (isInSearchMode()) updateSearchResults(search.query)
                 binding.MarkdownPreview.doOnLayout {
                     binding.ScrollView.scrollTo(0, scrollY)
@@ -377,6 +480,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             }
         } else if (visibilityChanged) {
             markdownPreviewJob?.cancel()
+            updateTableOfContents()
             if (isInSearchMode()) updateSearchResults(search.query)
             binding.EnterBody.doOnLayout { updateJumpButtonsVisibility() }
         }
@@ -385,16 +489,24 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     private fun setupEditor() {
         binding.MarkdownPreview.apply {
             setTextIsSelectable(!canEdit)
-            movementMethod =
-                if (canEdit) null else android.text.method.LinkMovementMethod.getInstance()
+            // Set after the selectable state, which replaces the movement method
+            movementMethod = LinkMovementMethod { span ->
+                previewLinkTapped = true
+                showLinkDialog(span, binding.MarkdownPreview.text, fromPreview = true)
+            }
             setOnTouchListener { _, event ->
                 if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
                     lastPreviewTouch = event.x to event.y
+                    previewLinkTapped = false
                 }
                 false
             }
             setOnClickListener(
-                if (canEdit) View.OnClickListener { startBodyEditing(previewTapToSourceOffset()) }
+                if (canEdit)
+                    View.OnClickListener {
+                        if (previewLinkTapped) previewLinkTapped = false
+                        else startBodyEditing(previewTapToSourceOffset())
+                    }
                 else null
             )
         }
@@ -508,52 +620,60 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     }
 
     private fun setupMovementMethod() {
-        val movementMethod = LinkMovementMethod { span ->
-            val items =
-                if (span.url.isNoteUrl()) {
-                    if (canEdit) {
-                        arrayOf(
-                            getString(R.string.open_note),
-                            getString(R.string.remove_link),
-                            getString(R.string.change_note),
-                            getString(R.string.edit),
-                        )
-                    } else arrayOf(getString(R.string.open_note))
-                } else {
-                    if (canEdit) {
-                        arrayOf(
-                            getString(R.string.open_link),
-                            getString(R.string.copy),
-                            getString(R.string.remove_link),
-                            getString(R.string.edit),
-                        )
-                    } else arrayOf(getString(R.string.open_link), getString(R.string.copy))
+        binding.EnterBody.movementMethod =
+            LinkMovementMethod(detectBareUrls = { !canEdit }) { span ->
+                showLinkDialog(span, binding.EnterBody.text, fromPreview = false)
+            }
+    }
+
+    /**
+     * @param text the text containing [span], used for the title of note links
+     * @param fromPreview whether the link is in the rendered Markdown, which offers no editing
+     */
+    private fun showLinkDialog(span: URLSpan, text: CharSequence?, fromPreview: Boolean) {
+        val isNoteLink = span.url.isNoteUrl()
+        // Detected plain text URLs are no span of the text and cannot be edited or removed
+        val spanInText = (text as? Spanned)?.getSpanStart(span)?.let { it >= 0 } == true
+        val editable = canEdit && !fromPreview && spanInText
+        val items =
+            if (isNoteLink) {
+                if (editable) {
+                    arrayOf(
+                        getString(R.string.open_note),
+                        getString(R.string.remove_link),
+                        getString(R.string.change_note),
+                        getString(R.string.edit),
+                    )
+                } else arrayOf(getString(R.string.open_note))
+            } else {
+                if (editable) {
+                    arrayOf(
+                        getString(R.string.open_link),
+                        getString(R.string.copy),
+                        getString(R.string.remove_link),
+                        getString(R.string.edit),
+                    )
+                } else arrayOf(getString(R.string.open_link), getString(R.string.copy))
+            }
+        val title =
+            if (isNoteLink) {
+                val linkText =
+                    (text as? Spanned)
+                        ?.takeIf { spanInText }
+                        ?.let { it.subSequence(it.getSpanStart(span), it.getSpanEnd(span)) }
+                "${getString(R.string.note)}: ${linkText ?: ""}"
+            } else span.url
+        MaterialAlertDialogBuilder(this)
+            .setTitle(title)
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> openLink(span)
+                    1 -> if (isNoteLink) removeLink(span) else copyLink(span)
+                    2 -> if (isNoteLink) actionHandler.updateNoteLink(span) else removeLink(span)
+                    3 -> editLink(span)
                 }
-            MaterialAlertDialogBuilder(this)
-                .setTitle(
-                    if (span.url.isNoteUrl())
-                        "${getString(R.string.note)}: ${
-                            binding.EnterBody.getSpanText(span)
-                        }"
-                    else span.url
-                )
-                .setItems(items) { _, which ->
-                    when (which) {
-                        0 -> openLink(span)
-                        1 ->
-                            if (span.url.isNoteUrl()) {
-                                removeLink(span)
-                            } else copyLink(span)
-                        2 ->
-                            if (span.url.isNoteUrl()) {
-                                actionHandler.updateNoteLink(span)
-                            } else removeLink(span)
-                        3 -> editLink(span)
-                    }
-                }
-                .show()
-        }
-        binding.EnterBody.movementMethod = movementMethod
+            }
+            .show()
     }
 
     private fun openLink(span: URLSpan) {

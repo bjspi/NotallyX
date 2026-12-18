@@ -2,7 +2,11 @@ package com.philkes.notallyx.presentation.widget
 
 import android.content.res.ColorStateList
 import android.graphics.Paint
+import android.graphics.Typeface
 import android.os.Build
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.StyleSpan
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
@@ -12,7 +16,11 @@ import com.philkes.notallyx.R
 import com.philkes.notallyx.data.NotallyDatabase
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.ListItem
+import com.philkes.notallyx.data.model.NoteFormat
 import com.philkes.notallyx.data.model.Type
+import com.philkes.notallyx.data.model.getNoteIdFromUrl
+import com.philkes.notallyx.data.model.getNoteTypeFromUrl
+import com.philkes.notallyx.data.model.isNoteUrl
 import com.philkes.notallyx.presentation.view.note.renderedBody
 import com.philkes.notallyx.presentation.viewmodel.preference.NotallyXPreferences
 import com.philkes.notallyx.presentation.viewmodel.preference.displayBodySize
@@ -22,18 +30,24 @@ import com.philkes.notallyx.presentation.widget.WidgetProvider.Companion.getWidg
 import com.philkes.notallyx.presentation.widget.WidgetProvider.Companion.getWidgetCheckedChangeIntent
 import com.philkes.notallyx.presentation.widget.WidgetProvider.Companion.getWidgetDeleteItemIntent
 import com.philkes.notallyx.presentation.widget.WidgetProvider.Companion.getWidgetEditItemIntent
+import com.philkes.notallyx.presentation.widget.WidgetProvider.Companion.getWidgetOpenLinkIntent
 import com.philkes.notallyx.presentation.widget.WidgetProvider.Companion.getWidgetOpenNoteIntent
+import com.philkes.notallyx.presentation.widget.WidgetProvider.Companion.getWidgetShowSectionIntent
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
+/** @param section table of contents entry the note starts at, see [widgetNoteRows] */
 class WidgetFactory(
     private val app: NotallyXApplication,
     private val id: Long,
+    private val section: Int = -1,
 ) : RemoteViewsService.RemoteViewsFactory, KoinComponent {
 
     private var baseNote: BaseNote? = null
     /** Rows of a list as stored item positions, see [WidgetListEdits.displayRows]. */
     private var rows = emptyList<Int>()
+    /** Rows of a text note, see [widgetNoteRows]. */
+    private var noteRows = emptyList<WidgetNoteRow>()
     private var database: NotallyDatabase? = null
     private val preferences: NotallyXPreferences by inject()
 
@@ -49,7 +63,7 @@ class WidgetFactory(
         val copy = baseNote
         return if (copy != null) {
             when (copy.type) {
-                Type.NOTE -> if (copy.body.isEmpty()) 0 else 1
+                Type.NOTE -> noteRows.size
                 Type.LIST -> rows.size
             }
         } else 0
@@ -62,6 +76,19 @@ class WidgetFactory(
             baseNote?.let {
                 WidgetListEdits.displayRows(it.items, preferences.listItemSorting.value)
             } ?: emptyList()
+        noteRows =
+            baseNote
+                ?.takeIf { it.type == Type.NOTE && it.body.isNotEmpty() }
+                ?.let { note ->
+                    val showToc =
+                        note.format == NoteFormat.MARKDOWN &&
+                            note.id.toString() in preferences.markdownTocNotes.getFreshValue()
+                    widgetNoteRows(
+                        note.renderedBody(preferences.markdownBlankLineScale),
+                        showToc,
+                        section,
+                    )
+                } ?: emptyList()
     }
 
     override fun getViewAt(position: Int): RemoteViews {
@@ -69,7 +96,7 @@ class WidgetFactory(
         requireNotNull(copy, { "baseNote is null" })
 
         return when (copy.type) {
-            Type.NOTE -> getNoteView(copy)
+            Type.NOTE -> getNoteView(copy, position)
             Type.LIST ->
                 when (val row = rows.getOrNull(position)) {
                     // A stale position while the list changes renders as "Add item"
@@ -80,22 +107,77 @@ class WidgetFactory(
         }
     }
 
-    private fun getNoteView(note: BaseNote): RemoteViews {
+    private fun getNoteView(note: BaseNote, position: Int): RemoteViews {
         return RemoteViews(app.packageName, R.layout.widget_note).apply {
             val bodyTextSize = preferences.textSizeNoteEditor.value.displayBodySize
-
             setTextViewTextSize(R.id.Note, TypedValue.COMPLEX_UNIT_SP, bodyTextSize)
-            if (note.body.isNotEmpty()) {
-                setTextViewText(R.id.Note, note.renderedBody(preferences.markdownBlankLineScale))
-                setViewVisibility(R.id.Note, View.VISIBLE)
-            } else setViewVisibility(R.id.Note, View.GONE)
-
-            setOnClickFillInIntent(R.id.LinearLayout, getWidgetOpenNoteIntent(note.type, note.id))
-
             val (_, controlsColor) = app.extractWidgetColors(note.color, preferences)
             setTextColor(R.id.Note, controlsColor)
+
+            val row = noteRows.getOrNull(position)
+            val next = noteRows.getOrNull(position + 1)
+            val openNote = getWidgetOpenNoteIntent(note.type, note.id)
+            var indent = 0
+            when (row) {
+                null -> setTextViewText(R.id.Note, "")
+                WidgetNoteRow.TocTitle -> {
+                    setTextViewText(R.id.Note, bold(app.getString(R.string.table_of_contents)))
+                    setOnClickFillInIntent(R.id.LinearLayout, openNote)
+                }
+                is WidgetNoteRow.TocEntry -> {
+                    setTextViewText(R.id.Note, "› ${row.heading.title}")
+                    if (row.indented) indent = 16.dp
+                    setOnClickFillInIntent(
+                        R.id.LinearLayout,
+                        getWidgetShowSectionIntent(note.id, row.section),
+                    )
+                }
+                WidgetNoteRow.BackToContents -> {
+                    setTextViewText(R.id.Note, app.getString(R.string.widget_back_to_contents))
+                    setOnClickFillInIntent(
+                        R.id.LinearLayout,
+                        getWidgetShowSectionIntent(note.id, -1),
+                    )
+                }
+                is WidgetNoteRow.Text -> {
+                    setTextViewText(R.id.Note, row.text)
+                    val link = row.links.singleOrNull()
+                    setOnClickFillInIntent(
+                        R.id.LinearLayout,
+                        when {
+                            link == null -> openNote
+                            link.isNoteUrl() ->
+                                getWidgetOpenNoteIntent(
+                                    link.getNoteTypeFromUrl(),
+                                    link.getNoteIdFromUrl(),
+                                )
+                            else -> getWidgetOpenLinkIntent(link)
+                        },
+                    )
+                }
+            }
+            // Rows of one note read as a single text: no gaps except around the table of contents
+            val isTocRow = row is WidgetNoteRow.TocTitle || row is WidgetNoteRow.TocEntry
+            val bottom =
+                when {
+                    next == null -> 16.dp
+                    isTocRow && next is WidgetNoteRow.Text -> 12.dp
+                    row is WidgetNoteRow.BackToContents -> 8.dp
+                    isTocRow -> 2.dp
+                    else -> 0
+                }
+            setViewPadding(R.id.LinearLayout, 8.dp, if (position == 0) 4.dp else 0, 16.dp, 0)
+            setViewPadding(R.id.Note, indent, 0, 0, bottom)
         }
     }
+
+    private fun bold(text: String) =
+        SpannableString(text).apply {
+            setSpan(StyleSpan(Typeface.BOLD), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+
+    private val Int.dp: Int
+        get() = (this * app.resources.displayMetrics.density).toInt()
 
     private fun getListItemView(index: Int, list: BaseNote): RemoteViews {
         val item = list.items[index]
