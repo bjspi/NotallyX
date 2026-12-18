@@ -294,9 +294,15 @@ abstract class NotesFragment : Fragment(), ItemListener {
         notesAdapter?.registerAdapterDataObserver(
             object : RecyclerView.AdapterDataObserver() {
                 override fun onItemRangeInserted(positionStart: Int, itemCount: Int) {
-                    if (itemCount > 0) {
-                        binding?.MainListView?.scrollToPosition(positionStart)
-                    }
+                    // Only a note that was not listed before is scrolled to, a note that moved
+                    // because of its sorting leaves the scroll position alone
+                    val previous = notesBeforeSubmit ?: return
+                    val isNewNote =
+                        (positionStart until positionStart + itemCount).any { position ->
+                            val item = notesAdapter?.getItem(position)
+                            item is BaseNote && item.id !in previous
+                        }
+                    if (isNewNote) binding?.MainListView?.scrollToPosition(positionStart)
                 }
             }
         )
@@ -317,6 +323,12 @@ abstract class NotesFragment : Fragment(), ItemListener {
         model.preferences.notesSorting.value.createCallback(adapter)
     }
 
+    /** IDs of the listed notes while a new list is submitted, `null` otherwise. */
+    private var notesBeforeSubmit: Set<Long>? = null
+
+    private fun BaseNoteAdapter.currentNoteIds() =
+        currentList.filterIsInstance<BaseNote>().mapTo(HashSet()) { it.id }
+
     private fun setupObserver() {
         var lastSubmittedList: List<Item>? = null
         var currentAppliedSort = model.preferences.notesSorting.value
@@ -327,8 +339,13 @@ abstract class NotesFragment : Fragment(), ItemListener {
             launch {
                 getFlow().collect { list ->
                     if (list != lastSubmittedList) {
+                        // The first list of the screen is no new note to scroll to
+                        notesBeforeSubmit = lastSubmittedList?.let {
+                            notesAdapter?.currentNoteIds()
+                        }
                         lastSubmittedList = list
                         notesAdapter?.submitList(list)
+                        notesBeforeSubmit = null
                     }
                     binding?.ImageView?.isVisible = list.isEmpty()
                 }
@@ -373,7 +390,10 @@ abstract class NotesFragment : Fragment(), ItemListener {
     private fun setupRecyclerView() {
         binding?.MainListView?.layoutManager =
             if (model.preferences.notesView.value == NotesView.GRID) {
-                StaggeredGridLayoutManager(2, RecyclerView.VERTICAL)
+                StaggeredGridLayoutManager(2, RecyclerView.VERTICAL).apply {
+                    // Keeps every note in its column while scrolling instead of rebalancing them
+                    gapStrategy = StaggeredGridLayoutManager.GAP_HANDLING_NONE
+                }
             } else LinearLayoutManager(requireContext())
     }
 

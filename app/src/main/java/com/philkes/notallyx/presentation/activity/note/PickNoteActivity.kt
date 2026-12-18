@@ -71,7 +71,11 @@ open class PickNoteActivity : LockedActivity<ActivityPickNoteBinding>(), ItemLis
             setHasFixedSize(true)
             layoutManager =
                 if (preferences.notesView.value == NotesView.GRID) {
-                    StaggeredGridLayoutManager(2, RecyclerView.VERTICAL)
+                    StaggeredGridLayoutManager(2, RecyclerView.VERTICAL).apply {
+                        // Keeps every note in its column while scrolling instead of rebalancing
+                        // them
+                        gapStrategy = StaggeredGridLayoutManager.GAP_HANDLING_NONE
+                    }
                 } else LinearLayoutManager(this@PickNoteActivity)
         }
 

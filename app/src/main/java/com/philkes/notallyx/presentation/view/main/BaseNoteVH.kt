@@ -1,6 +1,7 @@
 package com.philkes.notallyx.presentation.view.main
 
 import android.graphics.drawable.Drawable
+import android.util.LruCache
 import android.view.View.GONE
 import android.view.View.VISIBLE
 import android.widget.LinearLayout
@@ -202,12 +203,21 @@ class BaseNoteVH(
             isVisible = if (preferences.maxLines < 1) titleEmpty else baseNote.body.isNotEmpty()
             if (baseNote.format == NoteFormat.MARKDOWN) {
                 if (isVisible || keyword.isNotBlank()) {
-                    bodyRenderJob = scope.launch {
-                        val rendered =
-                            withContext(Dispatchers.IO) {
-                                baseNote.renderedBody(preferences.markdownBlankLineScale)
-                            }
-                        bindBody(rendered, rendered, keyword)
+                    val scale = preferences.markdownBlankLineScale
+                    val cacheKey = RenderedMarkdownKey(baseNote.body, scale)
+                    val cached = renderedMarkdownCache.get(cacheKey)
+                    if (cached != null) {
+                        bindBody(cached, cached, keyword)
+                    } else {
+                        // The source as placeholder gives the card about its final height, so
+                        // the grid does not reflow when the rendering arrives
+                        text = baseNote.body
+                        bodyRenderJob = scope.launch {
+                            val rendered =
+                                withContext(Dispatchers.IO) { baseNote.renderedBody(scale) }
+                            renderedMarkdownCache.put(cacheKey, rendered)
+                            bindBody(rendered, rendered, keyword)
+                        }
                     }
                 }
             } else {
@@ -448,3 +458,8 @@ class BaseNoteVH(
             )
     }
 }
+
+private data class RenderedMarkdownKey(val body: String, val blankLineScale: Float)
+
+// Rendered Markdown bodies of recently shown notes, so scrolling back binds them at once
+private val renderedMarkdownCache = LruCache<RenderedMarkdownKey, CharSequence>(200)
