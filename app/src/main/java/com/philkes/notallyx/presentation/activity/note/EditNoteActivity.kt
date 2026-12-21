@@ -505,6 +505,12 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
      */
     private fun applyLiveStyle() {
         val text = binding.EnterBody.text ?: return
+        // Restyling changes line heights: keep the cursor line where it is on screen
+        val cursor = binding.EnterBody.selectionStart
+        val anchorY =
+            lineViewportY(binding.EnterBody, cursor)?.takeIf {
+                binding.EnterBody.isShown && it in 0 until binding.ScrollView.height
+            }
         if (liveEditing) {
             val source = text.toString()
             val ranges =
@@ -521,6 +527,9 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             removeMarkdownLiveStyle(text)
         }
         refreshInlineImages()
+        if (anchorY != null) {
+            binding.ScrollView.doOnPreDraw { keepLineAt(binding.EnterBody, cursor, anchorY) }
+        }
     }
 
     private fun toggleLiveEditing() {

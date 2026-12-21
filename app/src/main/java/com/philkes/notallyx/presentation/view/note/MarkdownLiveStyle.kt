@@ -218,7 +218,11 @@ private class LiveHideSpan : ReplacementSpan(), MarkdownLiveSpan {
         start: Int,
         end: Int,
         fm: Paint.FontMetricsInt?,
-    ) = 0
+    ): Int {
+        // Keeps the line height, else a line of only hidden syntax collapses and overlaps others
+        fm?.let { paint.getFontMetricsInt(it) }
+        return 0
+    }
 
     override fun draw(
         canvas: Canvas,
