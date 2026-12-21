@@ -190,7 +190,12 @@ object Converters {
         }
 
     fun jsonToItems(json: JSONArray): List<ListItem> {
-        return json.iterable<JSONObject>().map { jsonObject ->
+        val seen = mutableSetOf<String>()
+        return json.iterable<JSONObject>().mapIndexed { index, jsonObject ->
+            // Older lists have no keys. Readers must agree before the first write persists them.
+            val storedId = jsonObject.optString("stableId")
+            var stableId = storedId.ifBlank { "legacy:$index" }
+            while (!seen.add(stableId)) stableId = "duplicate:$index:$stableId"
             val body = jsonObject.getSafeString("body") ?: ""
             val checked = jsonObject.getSafeBoolean("checked")
             val isChild = jsonObject.getSafeBoolean("isChild")
@@ -203,6 +208,7 @@ object Converters {
                 order,
                 mutableListOf(),
                 checkedTimestamp = checkedTimestamp,
+                stableId = stableId,
             )
         }
     }
@@ -226,6 +232,7 @@ object Converters {
             jsonObject.put("isChild", item.isChild)
             jsonObject.put("order", item.order)
             jsonObject.put("checkedTimestamp", item.checkedTimestamp)
+            jsonObject.put("stableId", item.stableId)
         }
         return JSONArray(objects)
     }

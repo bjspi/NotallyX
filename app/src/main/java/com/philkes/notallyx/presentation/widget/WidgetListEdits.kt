@@ -36,6 +36,36 @@ internal object WidgetListEdits {
     /** Row of the "Add item" entry in [displayRows]. */
     const val ADD_ROW = -1
 
+    /** Check the identity inside the same transaction that stores the new list. */
+    fun setChecked(
+        items: List<ListItem>,
+        position: Int,
+        expectedId: String,
+        checked: Boolean,
+    ): List<ListItem>? {
+        val item = items.getOrNull(position) ?: return null
+        if (item.stableId != expectedId || item.checked == checked) return null
+        val result = items.toMutableList()
+        fun update(index: Int, value: Boolean) {
+            val row = items[index]
+            if (row.checked != value) {
+                result[index] =
+                    row.copy(
+                        checked = value,
+                        checkedTimestamp = if (value) uniqueCurrentMillis() else null,
+                    )
+            }
+        }
+        update(position, checked)
+        if (item.isChild) {
+            val parent = items.findParentPosition(position) ?: return null
+            update(parent, items.findChildrenPositions(parent).all { result[it].checked })
+        } else {
+            items.findChildrenPositions(position).forEach { update(it, checked) }
+        }
+        return result
+    }
+
     /**
      * The widget rows as stored item positions, with [ADD_ROW] for "Add item".
      *

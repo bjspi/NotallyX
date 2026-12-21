@@ -1,5 +1,7 @@
 package com.philkes.notallyx.data.model
 
+import java.util.UUID
+
 data class ListItem(
     var body: String,
     var checked: Boolean,
@@ -8,6 +10,8 @@ data class ListItem(
     var children: MutableList<ListItem>,
     var id: Int = -1,
     var checkedTimestamp: Long? = null,
+    /** Unlike the adapter id and order, this survives reordering, undo and database reloads. */
+    val stableId: String = UUID.randomUUID().toString(),
 ) : Cloneable {
 
     public override fun clone(): Any {
@@ -20,6 +24,7 @@ data class ListItem(
             children.map { it.clone() as ListItem }.toMutableList(),
             id,
             checkedTimestamp,
+            stableId,
         )
     }
 

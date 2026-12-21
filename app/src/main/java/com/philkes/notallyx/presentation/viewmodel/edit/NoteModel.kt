@@ -33,6 +33,7 @@ import com.philkes.notallyx.data.model.SpanRepresentation
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.data.model.attachmentsDifferFrom
 import com.philkes.notallyx.data.model.deepCopy
+import com.philkes.notallyx.data.model.mergeListItems
 import com.philkes.notallyx.presentation.activity.note.reminders.RemindersActivity.Companion.NEW_REMINDER_ID
 import com.philkes.notallyx.presentation.applySpans
 import com.philkes.notallyx.presentation.showToast
@@ -351,7 +352,7 @@ open class NoteModel(
 
     suspend fun saveNote(checkBackupOnSave: Boolean = true): Long {
         return withContext(Dispatchers.IO) {
-            val note = getBaseNote()
+            val note = getBaseNote().deepCopy()
             val original = originalNote
             val db = database.value ?: throw DatabaseNotConnectedException()
             val dao = db.getBaseNoteDao()
@@ -363,7 +364,14 @@ open class NoteModel(
                             note.type == original.type &&
                                 note.body == original.body &&
                                 note.spans == original.spans
-                        val keepItems = note.type == original.type && note.items == original.items
+                        val items =
+                            if (
+                                note.type == Type.LIST &&
+                                    original.type == Type.LIST &&
+                                    current.type == Type.LIST
+                            ) {
+                                mergeListItems(original.items, note.items, current.items)
+                            } else note.items
                         note.copy(
                             title = if (note.title == original.title) current.title else note.title,
                             body = if (keepText) current.body else note.body,
@@ -372,7 +380,7 @@ open class NoteModel(
                                 if (note.type == Type.NOTE && note.format == original.format)
                                     current.format
                                 else note.format,
-                            items = if (keepItems) current.items else note.items,
+                            items = items,
                             audios = current.audios,
                             modifiedTimestamp =
                                 maxOf(note.modifiedTimestamp, current.modifiedTimestamp),
@@ -388,7 +396,9 @@ open class NoteModel(
                 forceFullBackup = original?.attachmentsDifferFrom(saved) == true,
             )
             if (id == note.id) id = saved.id
-            originalNote = note.copy(id = saved.id).deepCopy()
+            // The baseline is the snapshot the editor saw. A widget-only row missing from the
+            // next editor snapshot must not be interpreted as a local deletion.
+            originalNote = note.copy(id = saved.id)
             return@withContext saved.id
         }
     }

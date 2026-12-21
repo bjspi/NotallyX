@@ -142,11 +142,13 @@ class ModelExtensionsTest {
               "viewMode": "READ_ONLY",
               "items": [
                 {
+                  "stableId": "${baseNote.items[0].stableId}",
                   "checked": true,
                   "body": "Item1",
                   "isChild": false
                 },
                 {
+                  "stableId": "${baseNote.items[1].stableId}",
                   "checked": true,
                   "body": "Item2",
                   "isChild": true
