@@ -205,7 +205,11 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                     // The editor scrolls to its cursor on its own, correct that afterwards
                     binding.ScrollView.doOnPreDraw {
                         keepLineAt(this, cursor, anchorY)
-                        binding.ScrollView.post { keepLineAt(this, cursor, anchorY) }
+                        binding.ScrollView.post {
+                            keepLineAt(this, cursor, anchorY)
+                            // With the keyboard already open the line may sit behind it
+                            revealCursorLine(this)
+                        }
                     }
                 }
                 keepCursorAboveKeyboard(this)
@@ -229,7 +233,10 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         scroll.postDelayed({ scroll.removeOnLayoutChangeListener(listener) }, KEYBOARD_SETTLE_MS)
     }
 
-    /** Scrolls the least needed so the cursor line of [view] is fully visible, with a margin. */
+    /**
+     * Scrolls the least needed so the cursor line of [view] is fully visible, with a margin. An
+     * image line is shown whole instead.
+     */
     private fun revealCursorLine(view: TextView) {
         val layout = view.layout ?: return
         val offset = view.selectionEnd.coerceIn(0, layout.text.length)
@@ -243,7 +250,15 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             if (binding.BottomAppBarLayout.isShown) {
                 minOf(binding.ScrollView.height, barLocation[1] - scrollLocation[1])
             } else binding.ScrollView.height
-        val margin = height * 2
+        // By the text height: a line holding an image is as tall as the image
+        val margin = view.lineHeight * 2
+        if (height > margin) {
+            // An image: show it whole, centered, or from its top if it is taller than the space
+            if (top >= 0 && top + height <= visible) return
+            val target = if (height < visible) (visible - height) / 2 else 0
+            binding.ScrollView.scrollBy(0, top - target)
+            return
+        }
         val scrollBy =
             when {
                 top + height + margin > visible -> top + height + margin - visible
