@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -71,7 +72,12 @@ class WidgetProvider : AppWidgetProvider() {
                     preferences.isLockEnabled && app.locked.value,
                 )
                 NewNoteWidgetProvider.updateWidgets(app)
-                renderAwaitingCompletion(app, preferences.getUpdatableWidgets())
+                // Every widget, also those without a note: Android dropped their views, and only a
+                // rendered "Select note" can be tapped to pick one
+                val ids =
+                    AppWidgetManager.getInstance(app)
+                        .getAppWidgetIds(ComponentName(app, WidgetProvider::class.java))
+                renderAwaitingCompletion(app, ids.map { id -> id to preferences.getWidgetData(id) })
             }
             ACTION_NOTES_MODIFIED,
             Intent.ACTION_LOCALE_CHANGED -> {
