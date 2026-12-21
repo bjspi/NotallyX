@@ -1,6 +1,7 @@
 package com.philkes.notallyx.presentation.widget
 
 import android.app.Activity
+import android.appwidget.AppWidgetHostView
 import android.graphics.Typeface
 import android.os.Parcel
 import android.text.SpannableStringBuilder
@@ -10,8 +11,12 @@ import android.text.style.RelativeSizeSpan
 import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
+import android.view.View
+import android.view.ViewGroup
+import android.widget.BaseAdapter
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.RemoteViews
 import android.widget.TextView
 import androidx.core.view.children
@@ -27,6 +32,8 @@ import com.philkes.notallyx.test.database
 import com.philkes.notallyx.test.preferences
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -70,6 +77,139 @@ class WidgetNoteFormattingTest {
             }
         } finally {
             preferences.newNotesUseMarkdown.save(preferences.newNotesUseMarkdown.defaultValue)
+        }
+    }
+
+    @Test
+    fun wrappedTextUsesTheSpaceBelowTheHeaderWhenRemoteRowsArriveLate() {
+        val activity = hostActivity()
+        val widget =
+            RemoteViews(app.packageName, R.layout.widget)
+                .apply {
+                    setViewVisibility(R.id.WidgetControls, View.VISIBLE)
+                    setViewVisibility(R.id.Empty, View.GONE)
+                    setViewVisibility(R.id.ListView, View.VISIBLE)
+                    setTextViewText(R.id.WidgetTitle, "Trip")
+                }
+                .apply(activity, FrameLayout(activity))
+        val list = widget.findViewById<ListView>(R.id.ListView)
+        val body =
+            "Remember to collect the train tickets at the station before boarding. The meeting point is beside the main entrance."
+        val content = render(activity, createBaseNote(body = body))
+        val row = content.getChildAt(0)
+        content.removeView(row)
+        var loaded = false
+        list.adapter =
+            object : BaseAdapter() {
+                override fun getCount() = 1
+
+                override fun getItem(position: Int) = body
+
+                override fun getItemId(position: Int) = position.toLong()
+
+                override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
+                    if (loaded) row else TextView(activity).apply { text = "Loading" }
+            }
+
+        // The launcher can measure a short placeholder before the real RemoteViews arrive.
+        fun exact(size: Int) = View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
+        widget.measure(exact(240), exact(232))
+        loaded = true
+        widget.layout(0, 0, 240, 232)
+        val text = list.getChildAt(0).findViewById<TextView>(R.id.Note)
+        assertTrue(text.lineCount >= 3)
+        assertEquals(
+            widget.height - widget.findViewById<View>(R.id.WidgetControls).height,
+            list.height,
+        )
+        assertTrue(text.bottom <= list.height)
+        assertFalse(list.canScrollVertically(1))
+        val root = FrameLayout(activity)
+        root.addView(widget, FrameLayout.LayoutParams(240, 232))
+        activity.setContentView(root)
+        ShadowLooper.idleMainLooper()
+        widget.captureRoboImage("WidgetNoteFormattingTest/wrappedBody.png")
+
+        // A smaller widget should still scroll all the way to the last line.
+        widget.measure(exact(240), exact(112))
+        widget.layout(0, 0, 240, 112)
+        assertTrue(list.canScrollVertically(1))
+        list.scrollListBy(text.height)
+        assertFalse(list.canScrollVertically(1))
+        assertTrue(list.getChildAt(0).bottom <= list.height)
+    }
+
+    @Test
+    fun scrollingMixedHeightRowsKeepsTextAndHeightWhenViewsAreReused() {
+        val activity = hostActivity()
+        val body =
+            (1..16).joinToString("\n") {
+                "# Chapter $it\n\nParagraph $it wraps across several lines at this width.\nEnd $it"
+            }
+        val note = createBaseNote(body = body).copy(id = 42L, format = NoteFormat.MARKDOWN)
+        val views =
+            checkNotNull(WidgetFactory(app, note.id).inlineWidget(note)).apply {
+                setViewVisibility(R.id.Empty, View.GONE)
+                setViewVisibility(R.id.ListView, View.VISIBLE)
+            }
+        val host = AppWidgetHostView(activity)
+        val widget = roundTrip(views).apply(activity, host)
+        host.addView(widget, FrameLayout.LayoutParams(240, 190))
+        activity.setContentView(host)
+        ShadowLooper.idleMainLooper()
+        val list = widget.findViewById<ListView>(R.id.ListView)
+        val rows = mutableMapOf<Int, Pair<String, Int>>()
+        fun checkRows() {
+            assertTrue(list.childCount > 0)
+            list.children.forEachIndexed { index, row ->
+                val position = list.firstVisiblePosition + index
+                val text = row.findViewById<TextView>(R.id.Note).text.toString()
+                val value = text to row.height
+                assertEquals(value, rows.getOrPut(position) { value })
+                if (index > 0) assertEquals(list.getChildAt(index - 1).bottom, row.top)
+            }
+        }
+
+        for (direction in listOf(1, -1)) {
+            var steps = 0
+            checkRows()
+            while (list.canScrollVertically(direction)) {
+                assertTrue(++steps < 200)
+                list.scrollListBy(direction * 90)
+                checkRows()
+                if (steps == 10 && direction == 1) {
+                    val first = list.firstVisiblePosition
+                    val top = list.getChildAt(0).top
+                    assertTrue(first > 0)
+                    roundTrip(views).reapply(activity, widget)
+                    ShadowLooper.idleMainLooper()
+                    assertEquals(first, list.firstVisiblePosition)
+                    assertEquals(top, list.getChildAt(0).top)
+                    checkRows()
+                }
+            }
+        }
+        assertEquals(list.count, rows.size)
+        assertEquals("Table of contents", rows.getValue(0).first)
+        assertEquals("End 16", rows.getValue(list.count - 1).first)
+        assertEquals(0, list.firstVisiblePosition)
+        assertTrue(rows.values.map { it.second }.distinct().size >= 3)
+    }
+
+    @Test
+    fun oversizedNotesUseTheServiceWithoutTruncatingRows() {
+        val note = createBaseNote(body = (1..500).joinToString("\n") { "Line $it" })
+        val id = runBlocking { database.getBaseNoteDao().insert(note) }
+        try {
+            val factory = WidgetFactory(app, id)
+            assertNull(factory.inlineWidget(note.copy(id = id)))
+            factory.onDataSetChanged()
+            assertEquals(500, factory.count)
+            val activity = hostActivity()
+            val last = roundTrip(factory.getViewAt(499)).apply(activity, FrameLayout(activity))
+            assertEquals("Line 500", last.findViewById<TextView>(R.id.Note).text.toString())
+        } finally {
+            runBlocking { database.getBaseNoteDao().delete(id) }
         }
     }
 

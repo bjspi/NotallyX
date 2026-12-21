@@ -103,11 +103,19 @@
         android:layout_height="0dp"
         android:layout_weight="1">
 
+        <!-- Remote rows can still be loading when the launcher measures the widget. -->
         <ListView
             android:id="@+id/ListView"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="match_parent"
             android:divider="@null"
+            android:visibility="gone" />
+
+        <!-- Hide the full-height list when empty so taps still reach the note underneath. -->
+        <FrameLayout
+            android:id="@+id/WidgetEmptyBody"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
             android:visibility="gone" />
 
         <LinearLayout

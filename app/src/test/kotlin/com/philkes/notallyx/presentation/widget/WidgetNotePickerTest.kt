@@ -68,7 +68,7 @@ class WidgetNotePickerTest {
                             createBaseNote(title = "Archived").copy(folder = Folder.ARCHIVED),
                             createBaseNote(title = "")
                                 .copy(pinned = true, modifiedTimestamp = Long.MAX_VALUE - 2),
-                        )
+                        ) + List(5) { createBaseNote(title = "More notes $it") }
                     )
             }
         val (note, list) = notes
@@ -78,10 +78,21 @@ class WidgetNotePickerTest {
             host.createWidgets(WidgetProvider::class.java, R.layout.widget, 2)
         preferences.updateWidget(widgetId, note, Type.NOTE)
         preferences.updateWidget(otherWidgetId, note, Type.NOTE)
+        // The shadow detaches the root on reapply. Android only installs remote adapters
+        // inside an AppWidgetHostView, which the shadow supplies on a fresh inflation.
+        val recreate = host.getAlwaysRecreateViewsDuringUpdate()
+        host.setAlwaysRecreateViewsDuringUpdate(true)
         try {
             WidgetProvider.updateWidget(app, manager, widgetId, note)
             awaitTitle({ host.getViewFor(widgetId) }, "Trip ideas")
             val widget = host.getViewFor(widgetId)
+            val body = widget.findViewById<ListView>(R.id.ListView)
+            assertEquals(1, body.count)
+            val first = body.adapter.getView(0, null, body)
+            assertEquals(
+                "Private note body",
+                first.findViewById<TextView>(R.id.Note).text.toString(),
+            )
             val dropdown = widget.findViewById<View>(R.id.WidgetNoteDropdown)
             assertEquals(View.VISIBLE, dropdown.visibility)
             assertEquals(View.GONE, widget.findViewById<View>(R.id.WidgetNotePicker).visibility)
@@ -105,7 +116,9 @@ class WidgetNotePickerTest {
             val factory = WidgetNoteChoicesFactory(app, widgetId)
             runBlocking(Dispatchers.IO) { factory.onDataSetChanged() }
             val choiceIds = (0 until factory.getCount()).map(factory::getItemId)
-            assertEquals(listOf(list, note, notes[4]), choiceIds.filter { it in notes })
+            val visibleNotes = choiceIds.filter { it in notes }
+            assertEquals(listOf(list, note, notes[4]), visibleNotes.take(3))
+            assertEquals(notes.drop(5).toSet(), visibleNotes.drop(3).toSet())
             assertEquals(list, factory.getItemId(0))
             val root = host.getViewFor(widgetId)
             assertEquals(
@@ -127,7 +140,7 @@ class WidgetNotePickerTest {
             assertEquals(3, stripeColors.distinct().size)
             assertNotEquals(rowColors, stripeColors)
             val template = choices.tag as PendingIntent
-            capture(root, choices, factory)
+            capture(root, choices, factory, visibleNotes.map(choiceIds::indexOf))
 
             // A tap beside the notes closes the picker and keeps the shown note
             fun pickerVisibility() =
@@ -149,9 +162,31 @@ class WidgetNotePickerTest {
             )
             assertEquals(list, preferences.getWidgetData(widgetId))
             assertEquals(Type.LIST, preferences.getWidgetNoteType(widgetId))
+            val items = host.getViewFor(widgetId).findViewById<ListView>(R.id.ListView)
+            assertEquals(1, items.count)
+            val add = items.adapter.getView(0, null, items)
+            assertEquals(
+                app.getString(R.string.add_item),
+                add.findViewById<TextView>(R.id.AddItemText).text.toString(),
+            )
             assertEquals(note, preferences.getWidgetData(otherWidgetId))
             assertNull(shadowOf(app).nextStartedActivity)
+
+            // With no rows, the full-height list must leave the body tappable.
+            val emptyNote = notes[4]
+            preferences.updateWidget(widgetId, emptyNote, Type.NOTE)
+            WidgetProvider.updateWidget(app, manager, widgetId, emptyNote)
+            awaitTitle({ host.getViewFor(widgetId) }, "")
+            val empty = host.getViewFor(widgetId)
+            assertEquals(View.GONE, empty.findViewById<ListView>(R.id.ListView).visibility)
+            assertEquals(View.VISIBLE, empty.findViewById<View>(R.id.WidgetEmptyBody).visibility)
+            assertTrue(empty.performClick())
+            assertEquals(
+                emptyNote,
+                shadowOf(app).nextStartedActivity.getLongExtra(EXTRA_SELECTED_BASE_NOTE, 0L),
+            )
         } finally {
+            host.setAlwaysRecreateViewsDuringUpdate(recreate)
             WidgetProvider().onDeleted(app, intArrayOf(widgetId, otherWidgetId))
             runBlocking(Dispatchers.IO) { database.getBaseNoteDao().delete(notes.toLongArray()) }
         }
@@ -171,16 +206,22 @@ class WidgetNotePickerTest {
         assertTrue("Widget update did not arrive", condition())
     }
 
-    private fun capture(widget: View, choices: ListView, factory: WidgetNoteChoicesFactory) {
+    private fun capture(
+        widget: View,
+        choices: ListView,
+        factory: WidgetNoteChoicesFactory,
+        positions: List<Int>,
+    ) {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         activity.setTheme(R.style.AppTheme)
         choices.adapter =
             object : BaseAdapter() {
-                override fun getCount() = factory.getCount()
+                // Only the fixture notes should determine the screenshot's scrollbar.
+                override fun getCount() = positions.size
 
-                override fun getItem(position: Int) = factory.getViewAt(position)!!
+                override fun getItem(position: Int) = factory.getViewAt(positions[position])!!
 
-                override fun getItemId(position: Int) = factory.getItemId(position)
+                override fun getItemId(position: Int) = factory.getItemId(positions[position])
 
                 override fun getView(position: Int, convertView: View?, parent: ViewGroup) =
                     getItem(position).apply(parent.context, parent)

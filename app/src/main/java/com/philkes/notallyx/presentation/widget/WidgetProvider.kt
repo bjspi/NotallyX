@@ -18,6 +18,7 @@ import androidx.core.content.ContextCompat
 import com.philkes.notallyx.NotallyXApplication
 import com.philkes.notallyx.R
 import com.philkes.notallyx.data.NotallyDatabase
+import com.philkes.notallyx.data.dao.WidgetNoteHeader
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.ListItem
 import com.philkes.notallyx.data.model.NoteFormat
@@ -46,7 +47,11 @@ import com.philkes.notallyx.utils.log
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -291,6 +296,9 @@ class WidgetProvider : AppWidgetProvider() {
         val preferences = NotallyXPreferences.getInstance(app)
 
         appWidgetIds.forEach { id ->
+            pendingRenders.remove(id)?.cancel()
+            lastDisplayed.remove(id)
+            widgetSections.remove(id)
             openNotePickers.remove(id)
             preferences.deleteWidget(id)
         }
@@ -318,6 +326,9 @@ class WidgetProvider : AppWidgetProvider() {
 
     companion object {
 
+        // Accessed on the main thread. A slower read must never replace a newer selection or lock.
+        private val pendingRenders = mutableMapOf<Int, Job>()
+        private val lastDisplayed = mutableMapOf<Int, Pair<Long, Int>>()
         private val openNotePickers = ConcurrentHashMap<Int, Long>()
         /** Table of contents entry each widget starts its note at, with the note it belongs to. */
         private val widgetSections = ConcurrentHashMap<Int, Pair<Long, Int>>()
@@ -352,7 +363,15 @@ class WidgetProvider : AppWidgetProvider() {
             noteId: Long,
             locked: Boolean = false,
         ) {
-            MainScope().launch { renderWidget(context, manager, id, noteId, locked) }
+            MainScope().launch {
+                try {
+                    renderWidget(context, manager, id, noteId, locked)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    withContext(Dispatchers.IO) { context.log(TAG, throwable = e) }
+                }
+            }
         }
 
         private suspend fun renderWidget(
@@ -362,30 +381,46 @@ class WidgetProvider : AppWidgetProvider() {
             noteId: Long,
             locked: Boolean = false,
         ) {
-            // Widgets displaying the same note share the same factory since only the noteId is
-            // embedded
-            val intent = Intent(context, WidgetService::class.java)
-            intent.putExtra(EXTRA_SELECTED_BASE_NOTE, noteId)
-            val section = widgetSections[id]?.takeIf { it.first == noteId }?.second
-            if (section == null) widgetSections.remove(id)
-            // A different section makes a different adapter, which starts scrolled to the top
-            intent.putExtra(WidgetService.EXTRA_SECTION, section ?: -1)
-            intent.embedIntentExtras()
-
-            val database = NotallyDatabase.getDatabase(context).value ?: return
-            val header =
-                withContext(Dispatchers.IO) {
-                    database.getBaseNoteDao().getWidgetNoteHeader(noteId)
-                }
             val app = context.applicationContext as NotallyXApplication
             val preferences = NotallyXPreferences.getInstance(app)
+            if (preferences.getWidgetData(id) != noteId) return
+            val database = NotallyDatabase.getDatabase(context).value ?: return
+            val section = widgetSections[id]?.takeIf { it.first == noteId }?.second ?: -1
+            if (section < 0) widgetSections.remove(id)
+            val pickerOpen = openNotePickers[id] == noteId
+            val hideContent = locked || (preferences.isLockEnabled && app.locked.value)
+            val job = currentCoroutineContext().job
+            pendingRenders.put(id, job)?.cancel()
+            val (header, inline) =
+                try {
+                    withContext(Dispatchers.IO) {
+                        val dao = database.getBaseNoteDao()
+                        if (
+                            Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                                hideContent ||
+                                pickerOpen
+                        ) {
+                            dao.getWidgetNoteHeader(noteId) to null
+                        } else {
+                            val note = dao.get(noteId) ?: return@withContext null to null
+                            ensureActive()
+                            val header = WidgetNoteHeader(note.title, note.color, note.type)
+                            header to WidgetFactory(app, noteId, section).inlineWidget(note)
+                        }
+                    }
+                } finally {
+                    pendingRenders.remove(id, job)
+                }
             if (preferences.getWidgetData(id) != noteId) return
             if (header == null) {
                 preferences.deleteWidget(id)
             }
             if (header == null || openNotePickers[id] != noteId) openNotePickers.remove(id)
-            if (!locked && !(preferences.isLockEnabled && app.locked.value)) {
+            if (!hideContent && !(preferences.isLockEnabled && app.locked.value)) {
                 val showNoteChoices = openNotePickers.containsKey(id)
+                val showBody = header != null && !showNoteChoices
+                val position = noteId to section
+                val changedSection = lastDisplayed[id]?.let { it != position } ?: (section >= 0)
                 val selectNote =
                     PendingIntent.getActivity(
                         context,
@@ -393,74 +428,91 @@ class WidgetProvider : AppWidgetProvider() {
                         createIntent(context, ConfigureWidgetActivity::class.java, noteId, id),
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                     )
-                val view =
-                    RemoteViews(context.packageName, R.layout.widget).apply {
-                        setRemoteAdapter(R.id.ListView, intent)
-                        setViewVisibility(
-                            R.id.ListView,
-                            if (header == null || showNoteChoices) View.GONE else View.VISIBLE,
-                        )
-                        setViewVisibility(
-                            R.id.Empty,
-                            if (header == null) View.VISIBLE else View.GONE,
-                        )
-                        setOnClickPendingIntent(R.id.Empty, selectNote)
-                        setPendingIntentTemplate(
-                            R.id.ListView,
-                            Intent(context, WidgetProvider::class.java).asPendingIntent(context),
-                        )
-
-                        val (backgroundColor, controlsColor) =
-                            context.extractWidgetColors(
-                                header?.color ?: BaseNote.COLOR_DEFAULT,
-                                preferences,
-                            )
-                        setInt(R.id.Layout, "setBackgroundColor", backgroundColor)
-                        setTextColor(R.id.WidgetTitle, controlsColor)
-                        setInt(R.id.ChangeNote, "setColorFilter", controlsColor)
-                        setInt(R.id.WidgetNewNote, "setColorFilter", controlsColor)
-                        setOnClickPendingIntent(
-                            R.id.WidgetNewNote,
-                            context.getWidgetNewNotePendingIntent(),
-                        )
-                        setInt(R.id.WidgetVoice, "setColorFilter", controlsColor)
-                        setInt(R.id.WidgetDiscardRecording, "setColorFilter", controlsColor)
-                        setTextColor(R.id.WidgetRecordingTimer, controlsColor)
-                        setInt(R.id.WidgetOpenApp, "setColorFilter", controlsColor)
-                        setOnClickPendingIntent(
-                            R.id.WidgetOpenApp,
-                            context.getWidgetOpenAppPendingIntent(),
-                        )
-                        if (header != null) {
-                            // The body opens the note alone so that Back returns to the home
-                            // screen, the title switches the shown note
-                            setOnClickPendingIntent(
-                                R.id.Layout,
-                                context.getWidgetOpenNotePendingIntent(noteId, header.type),
-                            )
-                            setTextViewText(R.id.WidgetTitle, header.title)
-                            setTextViewTextSize(
-                                R.id.WidgetTitle,
-                                TypedValue.COMPLEX_UNIT_SP,
-                                preferences.textSizeNoteEditor.value.displayTitleSize,
-                            )
-                        } else {
-                            setOnClickPendingIntent(R.id.Layout, selectNote)
-                            setTextViewText(R.id.WidgetTitle, "")
-                        }
-                        setOnClickPendingIntent(R.id.ChangeNote, selectNote)
-                        setNotePicker(
-                            context,
-                            id,
-                            noteId.takeIf { header != null },
-                            showNoteChoices,
-                            controlsColor,
-                        )
-                        setRecordingControls(context, id, noteId.takeIf { header != null })
+                // Give the service its own root override. Otherwise Android may recycle the
+                // ListView and keep an old service connection after switching adapter types.
+                val widget =
+                    when {
+                        inline != null -> inline
+                        showBody && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+                            RemoteViews(context.packageName, R.layout.widget, R.id.Layout)
+                        else -> RemoteViews(context.packageName, R.layout.widget)
                     }
-                manager.updateAppWidget(id, view)
-                manager.notifyAppWidgetViewDataChanged(id, R.id.ListView)
-                if (showNoteChoices) {
+                widget.apply {
+                    if (showBody && inline == null) {
+                        val intent = Intent(context, WidgetService::class.java)
+                        intent.putExtra(EXTRA_SELECTED_BASE_NOTE, noteId)
+                        intent.putExtra(WidgetService.EXTRA_SECTION, section)
+                        intent.embedIntentExtras()
+                        setRemoteAdapter(R.id.ListView, intent)
+                    }
+                    if (inline != null && changedSection) {
+                        setScrollPosition(R.id.ListView, 0)
+                    }
+                    setViewVisibility(R.id.ListView, if (showBody) View.VISIBLE else View.GONE)
+                    if (showBody) setEmptyView(R.id.ListView, R.id.WidgetEmptyBody)
+                    setViewVisibility(
+                        R.id.Empty,
+                        if (header == null) View.VISIBLE else View.GONE,
+                    )
+                    setOnClickPendingIntent(R.id.Empty, selectNote)
+                    setPendingIntentTemplate(
+                        R.id.ListView,
+                        Intent(context, WidgetProvider::class.java).asPendingIntent(context),
+                    )
+
+                    val (backgroundColor, controlsColor) =
+                        context.extractWidgetColors(
+                            header?.color ?: BaseNote.COLOR_DEFAULT,
+                            preferences,
+                        )
+                    setInt(R.id.Layout, "setBackgroundColor", backgroundColor)
+                    setTextColor(R.id.WidgetTitle, controlsColor)
+                    setInt(R.id.ChangeNote, "setColorFilter", controlsColor)
+                    setInt(R.id.WidgetNewNote, "setColorFilter", controlsColor)
+                    setOnClickPendingIntent(
+                        R.id.WidgetNewNote,
+                        context.getWidgetNewNotePendingIntent(),
+                    )
+                    setInt(R.id.WidgetVoice, "setColorFilter", controlsColor)
+                    setInt(R.id.WidgetDiscardRecording, "setColorFilter", controlsColor)
+                    setTextColor(R.id.WidgetRecordingTimer, controlsColor)
+                    setInt(R.id.WidgetOpenApp, "setColorFilter", controlsColor)
+                    setOnClickPendingIntent(
+                        R.id.WidgetOpenApp,
+                        context.getWidgetOpenAppPendingIntent(),
+                    )
+                    if (header != null) {
+                        // The body opens the note alone so that Back returns to the home
+                        // screen, the title switches the shown note
+                        setOnClickPendingIntent(
+                            R.id.Layout,
+                            context.getWidgetOpenNotePendingIntent(noteId, header.type),
+                        )
+                        setTextViewText(R.id.WidgetTitle, header.title)
+                        setTextViewTextSize(
+                            R.id.WidgetTitle,
+                            TypedValue.COMPLEX_UNIT_SP,
+                            preferences.textSizeNoteEditor.value.displayTitleSize,
+                        )
+                    } else {
+                        setOnClickPendingIntent(R.id.Layout, selectNote)
+                        setTextViewText(R.id.WidgetTitle, "")
+                    }
+                    setOnClickPendingIntent(R.id.ChangeNote, selectNote)
+                    setNotePicker(
+                        context,
+                        id,
+                        noteId.takeIf { header != null },
+                        showNoteChoices,
+                        controlsColor,
+                    )
+                    setRecordingControls(context, id, noteId.takeIf { header != null })
+                }
+                manager.updateAppWidget(id, widget)
+                if (showBody) {
+                    lastDisplayed[id] = position
+                    if (inline == null) manager.notifyAppWidgetViewDataChanged(id, R.id.ListView)
+                } else if (showNoteChoices) {
                     manager.notifyAppWidgetViewDataChanged(id, R.id.WidgetNoteChoices)
                 }
             } else {

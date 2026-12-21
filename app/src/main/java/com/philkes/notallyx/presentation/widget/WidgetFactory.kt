@@ -4,6 +4,7 @@ import android.content.res.ColorStateList
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Build
+import android.os.Parcel
 import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -12,6 +13,7 @@ import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
+import androidx.annotation.RequiresApi
 import com.philkes.notallyx.NotallyXApplication
 import com.philkes.notallyx.R
 import com.philkes.notallyx.data.NotallyDatabase
@@ -50,16 +52,13 @@ class WidgetFactory(
     private var rows = emptyList<Int>()
     /** Rows of a text note, see [widgetNoteRows]. */
     private var noteRows = emptyList<WidgetNoteRow>()
-    private var database: NotallyDatabase? = null
     private val preferences: NotallyXPreferences by inject()
-
-    init {
-        database = NotallyDatabase.getDatabase(app).value
-    }
 
     override fun onCreate() {}
 
-    override fun onDestroy() {}
+    override fun onDestroy() {
+        setNote(null)
+    }
 
     override fun getCount(): Int {
         val copy = baseNote
@@ -72,14 +71,21 @@ class WidgetFactory(
     }
 
     override fun onDataSetChanged() {
-        database = NotallyDatabase.getDatabase(app).value
-        baseNote = database?.getBaseNoteDao()?.get(id)
+        val note =
+            if (preferences.isLockEnabled && app.locked.value) null
+            else NotallyDatabase.getDatabase(app).value?.getBaseNoteDao()?.get(id)
+        setNote(note)
+    }
+
+    private fun setNote(note: BaseNote?) {
+        baseNote = note
         rows =
-            baseNote?.let {
-                WidgetListEdits.displayRows(it.items, preferences.listItemSorting.value)
-            } ?: emptyList()
+            note
+                ?.takeIf { it.type == Type.LIST }
+                ?.let { WidgetListEdits.displayRows(it.items, preferences.listItemSorting.value) }
+                ?: emptyList()
         noteRows =
-            baseNote
+            note
                 ?.takeIf { it.type == Type.NOTE && it.body.isNotEmpty() }
                 ?.let { note ->
                     val tocDepth =
@@ -97,9 +103,40 @@ class WidgetFactory(
                 } ?: emptyList()
     }
 
+    /** Send the rows with the header so the launcher can display both in one update. */
+    @RequiresApi(Build.VERSION_CODES.S)
+    internal fun inlineWidget(note: BaseNote): RemoteViews? {
+        if (
+            note.body.length > MAX_INLINE_CHARS ||
+                note.items.size > MAX_INLINE_ROWS ||
+                note.items.sumOf { it.body.length } > MAX_INLINE_CHARS
+        )
+            return null
+        setNote(note)
+        if (count > MAX_INLINE_ROWS) return null
+
+        val items = RemoteViews.RemoteCollectionItems.Builder().setViewTypeCount(viewTypeCount)
+        repeat(count) { position -> items.addItem(getItemId(position), getViewAt(position)) }
+        val widget =
+            RemoteViews(app.packageName, R.layout.widget).apply {
+                setRemoteAdapter(R.id.ListView, items.build())
+            }
+        // Measure the collection together so Android can share resources between rows. Reserve
+        // space for controls and other Binder traffic. Never send just a prefix of the note.
+        val parcel = Parcel.obtain()
+        return try {
+            widget.writeToParcel(parcel, 0)
+            widget.takeIf { parcel.dataSize() <= MAX_INLINE_BYTES }
+        } finally {
+            parcel.recycle()
+        }
+    }
+
     override fun getViewAt(position: Int): RemoteViews {
         val copy = baseNote
-        requireNotNull(copy, { "baseNote is null" })
+        if (copy == null || (preferences.isLockEnabled && app.locked.value)) {
+            return RemoteViews(app.packageName, R.layout.widget_note)
+        }
 
         return when (copy.type) {
             Type.NOTE -> getNoteView(copy, position)
@@ -324,7 +361,11 @@ class WidgetFactory(
         return null
     }
 
-    override fun getItemId(position: Int): Long {
-        return 1
+    override fun getItemId(position: Int): Long = position.toLong()
+
+    private companion object {
+        const val MAX_INLINE_CHARS = 32 * 1024
+        const val MAX_INLINE_ROWS = 180
+        const val MAX_INLINE_BYTES = 384 * 1024
     }
 }
