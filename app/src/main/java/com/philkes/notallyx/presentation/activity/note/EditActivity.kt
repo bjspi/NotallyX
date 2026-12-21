@@ -32,6 +32,7 @@ import androidx.recyclerview.widget.PagerSnapHelper
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.philkes.notallyx.R
+import com.philkes.notallyx.data.model.FileAttachment
 import com.philkes.notallyx.data.model.NoteViewMode
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.data.model.generateBaseNote
@@ -61,6 +62,7 @@ import com.philkes.notallyx.presentation.setupProgressDialog
 import com.philkes.notallyx.presentation.setupReminderChip
 import com.philkes.notallyx.presentation.showKeyboard
 import com.philkes.notallyx.presentation.view.note.ErrorAdapter
+import com.philkes.notallyx.presentation.view.note.InlineImages
 import com.philkes.notallyx.presentation.view.note.action.Action
 import com.philkes.notallyx.presentation.view.note.action.ActionSelectionBottomSheet
 import com.philkes.notallyx.presentation.view.note.action.AddBottomSheet
@@ -94,6 +96,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.koin.androidx.viewmodel.ext.android.viewModel
@@ -645,7 +648,13 @@ abstract class EditActivity(private val type: Type) : LockedActivity<ActivityEdi
 
     protected open fun extraNoteActions(): List<Action> = emptyList()
 
-    private fun updateBottomActions(bottomAction: EditAction) {
+    /** Shows freshly imported [images] inside the text, only text notes support this. */
+    open fun insertInlineImages(images: List<FileAttachment>) {}
+
+    /** Called after the user deleted [images] of the note in the image viewer. */
+    open fun onImagesDeleted(images: List<FileAttachment>) {}
+
+    protected open fun updateBottomActions(bottomAction: EditAction) {
         binding.BottomAppBarRight.apply {
             removeAllViews()
 
@@ -822,9 +831,11 @@ abstract class EditActivity(private val type: Type) : LockedActivity<ActivityEdi
     private fun setupImages() {
         val imageAdapter =
             PreviewImageAdapter(notallyModel.imageRoot) { position ->
+                // The viewer shows the same images as this strip, see InlineImages.attachedOnly
+                val index = position
                 val intent =
                     Intent(this, ViewImageActivity::class.java).apply {
-                        putExtra(ViewImageActivity.EXTRA_POSITION, position)
+                        putExtra(ViewImageActivity.EXTRA_POSITION, index)
                         putExtra(EXTRA_SELECTED_BASE_NOTE, notallyModel.id)
                     }
                 actionHandler.viewImagesActivityResultLauncher.launch(intent)
@@ -866,11 +877,13 @@ abstract class EditActivity(private val type: Type) : LockedActivity<ActivityEdi
 
         repeatOnLifecycleScope {
             launch {
-                notallyModel.images.collect { list ->
-                    imageAdapter.submitList(list)
-                    binding.ImagePreview.isVisible = list.isNotEmpty()
-                    binding.ImagePreviewPosition.isVisible = list.size > 1
-                }
+                notallyModel.images
+                    .map { InlineImages.attachedOnly(it) }
+                    .collect { list ->
+                        imageAdapter.submitList(list)
+                        binding.ImagePreview.isVisible = list.isNotEmpty()
+                        binding.ImagePreviewPosition.isVisible = list.size > 1
+                    }
             }
         }
     }

@@ -37,6 +37,7 @@ import com.philkes.notallyx.presentation.view.misc.ItemListener
 import com.philkes.notallyx.presentation.view.misc.highlightableview.HighlightableTextView
 import com.philkes.notallyx.presentation.view.misc.highlightableview.SEARCH_SNIPPET_ITEM_LINES
 import com.philkes.notallyx.presentation.view.note.ChapterPreview
+import com.philkes.notallyx.presentation.view.note.InlineImages
 import com.philkes.notallyx.presentation.view.note.listitem.init
 import com.philkes.notallyx.presentation.view.note.markdownHeadings
 import com.philkes.notallyx.presentation.view.note.renderedBody
@@ -146,7 +147,7 @@ class BaseNoteVH(
             setTextSizeSp(preferences.textSize.displaySmallerSize)
         }
 
-        setImages(baseNote.images, imageRoot)
+        setImages(InlineImages.attachedOnly(baseNote.images), imageRoot)
         setFiles(baseNote.files)
 
         binding.Title.apply {
@@ -220,7 +221,9 @@ class BaseNoteVH(
                         bodyRenderJob = scope.launch {
                             val rendered =
                                 withContext(Dispatchers.IO) {
-                                    val body = baseNote.renderedBody(scale)
+                                    // Images show as thumbnails above, not inside the text
+                                    val body =
+                                        InlineImages.withoutMarkers(baseNote.renderedBody(scale))
                                     val entries = body.markdownHeadings().tableOfContents(depth)
                                     if (entries.isEmpty()) body
                                     else ChapterPreview(context, body, entries).text
@@ -231,7 +234,11 @@ class BaseNoteVH(
                     }
                 }
             } else {
-                bindBody(baseNote.renderedBody(), baseNote.body, keyword)
+                bindBody(
+                    InlineImages.withoutMarkers(baseNote.renderedBody()),
+                    baseNote.body,
+                    keyword,
+                )
             }
         }
     }

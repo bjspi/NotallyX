@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.style.ReplacementSpan
 
 /** Center the tappable arrow in the existing margin independently of heading size. */
@@ -82,6 +83,8 @@ internal class ChapterPreview(
     chapters: List<MarkdownChapter> = emptyList(),
     folded: Set<Int> = emptySet(),
     arrow: ((chapter: MarkdownChapter, collapsed: Boolean) -> CharSequence)? = null,
+    /** Makes the number of a foldable heading fold it too, like its arrow. */
+    toggle: ((chapter: MarkdownChapter, collapsed: Boolean) -> Any)? = null,
 ) {
     private data class Segment(val original: Int, val visible: Int)
 
@@ -99,7 +102,18 @@ internal class ChapterPreview(
             val chapter = foldable[start]
             val collapsed = start in folded
             if (chapter != null && arrow != null) text.append(arrow(chapter, collapsed))
-            numbered[start]?.let { text.append(it.prefix(context)) }
+            numbered[start]?.let { entry ->
+                val prefixStart = text.length
+                text.append(entry.prefix(context))
+                if (chapter != null && toggle != null) {
+                    text.setSpan(
+                        toggle(chapter, collapsed),
+                        prefixStart,
+                        text.length,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                    )
+                }
+            }
             segments.add(Segment(start, text.length))
             from = start
             if (chapter != null && collapsed) {

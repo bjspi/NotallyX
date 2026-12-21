@@ -135,17 +135,17 @@
                     android:hint="@string/title"
                     android:imeOptions="actionNext"
                     android:inputType="textMultiLine|textCapSentences"
-                    android:paddingStart="24dp"
+                    android:paddingStart="18dp"
                     android:paddingTop="16dp"
-                    android:paddingEnd="24dp"
+                    android:paddingEnd="18dp"
                     android:paddingBottom="8dp"
                     android:textAppearance="?attr/textAppearanceHeadline6" />
 
                 <androidx.constraintlayout.widget.ConstraintLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:paddingStart="24dp"
-                    android:paddingEnd="24dp"
+                    android:paddingStart="18dp"
+                    android:paddingEnd="18dp"
                     android:paddingVertical="2dp">
 
                     <androidx.constraintlayout.helper.widget.Flow
@@ -187,7 +187,7 @@
                 <androidx.recyclerview.widget.RecyclerView
                     android:id="@+id/FilesPreview"
                     android:paddingBottom="8dp"
-                    android:layout_marginStart="20dp"
+                    android:layout_marginStart="14dp"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     />
@@ -196,9 +196,9 @@
                     android:id="@+id/LabelGroup"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:paddingStart="24dp"
+                    android:paddingStart="18dp"
                     android:paddingTop="8dp"
-                    android:paddingEnd="24dp"
+                    android:paddingEnd="18dp"
                     android:paddingBottom="8dp"
                     android:alpha="@fraction/alpha_secondary" />
 
@@ -215,18 +215,18 @@
                     android:minHeight="48dp"
                     android:hint="@string/note"
                     android:inputType="textMultiLine|textCapSentences"
-                    android:paddingStart="24dp"
+                    android:paddingStart="18dp"
                     android:paddingTop="16dp"
-                    android:paddingEnd="24dp"
+                    android:paddingEnd="18dp"
                     android:textAppearance="?attr/textAppearanceBodyLarge" />
 
                 <TextView
                     android:id="@+id/TableOfContents"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:paddingStart="24dp"
+                    android:paddingStart="18dp"
                     android:paddingTop="16dp"
-                    android:paddingEnd="24dp"
+                    android:paddingEnd="18dp"
                     android:lineSpacingMultiplier="1.3"
                     android:textAppearance="?attr/textAppearanceBodyMedium"
                     android:visibility="gone" />
@@ -237,9 +237,9 @@
                     android:layout_height="wrap_content"
                     android:hint="@string/note"
                     android:minHeight="48dp"
-                    android:paddingStart="24dp"
+                    android:paddingStart="18dp"
                     android:paddingTop="16dp"
-                    android:paddingEnd="24dp"
+                    android:paddingEnd="18dp"
                     android:textAppearance="?attr/textAppearanceBodyLarge"
                     android:textIsSelectable="true"
                     android:visibility="gone" />
@@ -288,9 +288,9 @@
                     android:id="@+id/AudioHeader"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:paddingStart="24dp"
+                    android:paddingStart="18dp"
                     android:paddingTop="16dp"
-                    android:paddingEnd="24dp"
+                    android:paddingEnd="18dp"
                     android:paddingBottom="12dp"
                     android:text="@string/audio_recordings"
                     android:textAppearance="?attr/textAppearanceSubtitle2" />

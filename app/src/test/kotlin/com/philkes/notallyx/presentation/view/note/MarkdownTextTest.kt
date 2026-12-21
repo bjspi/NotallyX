@@ -3,6 +3,7 @@ package com.philkes.notallyx.presentation.view.note
 import android.graphics.Typeface
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
+import android.text.style.LeadingMarginSpan
 import android.text.style.QuoteSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
@@ -48,6 +49,11 @@ class MarkdownTextTest {
         val quote = renderMarkdown("> Quoted") as Spanned
         val stripe = quote.getSpans(0, quote.length, QuoteSpan::class.java).single()
         assertNotEquals(0xff0000ff.toInt(), stripe.color)
+        // The stripe is inset from the edge: its margin precedes it, Android draws them in order
+        val margins = quote.getSpans(0, quote.length, LeadingMarginSpan::class.java)
+        assertTrue(
+            margins.indexOfFirst { it is LeadingMarginSpan.Standard } < margins.indexOf(stripe)
+        )
         assertTrue(
             quote.getSpans(0, quote.length, StyleSpan::class.java).any {
                 it.style == Typeface.ITALIC

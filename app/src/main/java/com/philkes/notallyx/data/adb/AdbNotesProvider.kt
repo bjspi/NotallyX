@@ -4,28 +4,37 @@ import android.content.ContentProvider
 import android.content.ContentValues
 import android.database.Cursor
 import android.database.MatrixCursor
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
+import android.util.Log
 import androidx.room.withTransaction
 import com.philkes.notallyx.NotallyXApplication
 import com.philkes.notallyx.data.NotallyDatabase
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.Converters
+import com.philkes.notallyx.data.model.FileAttachment
 import com.philkes.notallyx.data.model.NoteFormat
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.data.model.toMarkdown
+import com.philkes.notallyx.presentation.view.note.InlineImages
 import com.philkes.notallyx.presentation.viewmodel.preference.NotallyXPreferences
 import com.philkes.notallyx.presentation.widget.WidgetProvider
 import com.philkes.notallyx.utils.SUBFOLDER_AUDIOS
 import com.philkes.notallyx.utils.SUBFOLDER_FILES
 import com.philkes.notallyx.utils.SUBFOLDER_IMAGES
 import com.philkes.notallyx.utils.backup.exportAsZip
+import com.philkes.notallyx.utils.getCurrentImagesDirectory
+import com.philkes.notallyx.utils.mimeTypeToFileExtension
 import com.philkes.notallyx.utils.onNoteSaved
 import com.philkes.notallyx.utils.resolveAttachmentFile
 import java.io.File
 import java.io.FileNotFoundException
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 
@@ -130,6 +139,7 @@ class AdbNotesProvider : ContentProvider() {
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         val app = requireAccess()
         val path = uri.pathSegments
+        if (mode in WRITE_MODES) return openImageForWriting(app, uri)
         if (mode != "r") {
             throw FileNotFoundException()
         }
@@ -196,6 +206,139 @@ class AdbNotesProvider : ContentProvider() {
         }
     }
 
+    /**
+     * Receives an image for `notes/<id>/attachments/images/<original name>`. With `inline=true` the
+     * image goes inside the text at its end, `w` sets its width in percent.
+     *
+     * The upload is only stored here. It is imported once the writer closes the file, or at the
+     * latest with the next access to this provider: Android may freeze the app's process right
+     * after this call, so the close notification alone is not reliable.
+     */
+    private fun openImageForWriting(app: NotallyXApplication, uri: Uri): ParcelFileDescriptor {
+        val path = uri.pathSegments
+        if (path.size != 5 || path[0] != "notes" || path[2] != "attachments") {
+            throw FileNotFoundException()
+        }
+        if (path[3] != "images") throw FileNotFoundException("Only images can be uploaded")
+        val id = noteId(path)
+        val originalName = path[4]
+        if (
+            originalName.isBlank() ||
+                originalName == "." ||
+                originalName == ".." ||
+                originalName.any { it == '/' || it == '\\' || it == '\u0000' }
+        ) {
+            throw FileNotFoundException()
+        }
+        val inline = uri.getBooleanQueryParameter("inline", false)
+        val width = uri.getQueryParameter("w")?.toIntOrNull() ?: InlineImages.DEFAULT_WIDTH_PERCENT
+        val note =
+            runBlocking(Dispatchers.IO) { getDatabase(app).getBaseNoteDao().get(id) }
+                ?: throw FileNotFoundException("Unknown note")
+        require(!inline || note.type == Type.NOTE) { "Only text notes show images in the text" }
+        val directory =
+            File(
+                uploadsRoot(app),
+                "$id/${if (inline) width.toString() else ATTACH_ONLY}/${UUID.randomUUID()}",
+            )
+        check(directory.mkdirs()) { "Cannot store the upload" }
+        return ParcelFileDescriptor.open(
+            File(directory, originalName),
+            ParcelFileDescriptor.MODE_WRITE_ONLY or
+                ParcelFileDescriptor.MODE_CREATE or
+                ParcelFileDescriptor.MODE_TRUNCATE,
+            importHandler,
+        ) {
+            importUploads(app)
+        }
+    }
+
+    private fun uploadsRoot(app: NotallyXApplication) = File(app.filesDir, "adb-uploads")
+
+    /** Imports every finished upload, see [openImageForWriting]. */
+    internal fun importUploads(app: NotallyXApplication) {
+        synchronized(uploadLock) {
+            val root = uploadsRoot(app)
+            root.listFiles()?.forEach { noteDirectory ->
+                val id = noteDirectory.name.toLongOrNull()
+                noteDirectory.listFiles()?.forEach { widthDirectory ->
+                    val width = widthDirectory.name.takeIf { it != ATTACH_ONLY }?.toIntOrNull()
+                    widthDirectory.listFiles()?.forEach { upload ->
+                        upload.listFiles()?.forEach { file ->
+                            if (id != null) importImage(app, id, file, file.name, width)
+                        }
+                        upload.deleteRecursively()
+                    }
+                }
+                noteDirectory.deleteRecursively()
+            }
+        }
+    }
+
+    /** @param inlineWidth width of the image in the text, `null` to only attach it */
+    internal fun importImage(
+        app: NotallyXApplication,
+        id: Long,
+        temp: File,
+        originalName: String,
+        inlineWidth: Int?,
+    ) {
+        try {
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(temp.path, options)
+            val mimeType = options.outMimeType
+            val extension = mimeType?.mimeTypeToFileExtension()
+            if (mimeType == null || extension == null) {
+                Log.w(TAG, "Upload '$originalName' is no supported image")
+                temp.delete()
+                return
+            }
+            val prefix = if (inlineWidth != null) InlineImages.FILE_PREFIX else ""
+            val name = "$prefix${UUID.randomUUID()}.$extension"
+            val file = File(app.getCurrentImagesDirectory(), name)
+            // Uploads wait in private storage, images may live in the public folder
+            if (!temp.renameTo(file)) {
+                temp.copyTo(file)
+                temp.delete()
+            }
+            runBlocking(Dispatchers.IO) {
+                val database = getDatabase(app)
+                val dao = database.getBaseNoteDao()
+                val (original, updated) =
+                    database.withTransaction {
+                        val original = dao.get(id) ?: return@withTransaction null
+                        val body =
+                            inlineWidth?.let { width ->
+                                val marker = InlineImages.marker(name, width)
+                                when {
+                                    original.body.isEmpty() -> marker
+                                    original.body.endsWith('\n') -> original.body + marker
+                                    else -> original.body + "\n" + marker
+                                }
+                            } ?: original.body
+                        val updated =
+                            original.copy(
+                                body = body,
+                                images =
+                                    original.images + FileAttachment(name, originalName, mimeType),
+                            )
+                        dao.updateAll(listOf(updated))
+                        original to updated
+                    }
+                        ?: run {
+                            // The note was deleted meanwhile
+                            file.delete()
+                            return@runBlocking
+                        }
+                WidgetProvider.sendBroadcast(app, longArrayOf(id))
+                app.onNoteSaved(NotallyXPreferences.getInstance(app), updated, original)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not import upload '$originalName'", e)
+            temp.delete()
+        }
+    }
+
     override fun getType(uri: Uri): String? = null
 
     override fun insert(uri: Uri, values: ContentValues?): Uri {
@@ -224,6 +367,8 @@ class AdbNotesProvider : ContentProvider() {
         if (!preferences.adbAccess.value || (preferences.isLockEnabled && app.locked.value)) {
             throw SecurityException("Enable ADB access and unlock NotallyX")
         }
+        // Finish earlier uploads first, so every query already shows them
+        importUploads(app)
         return app
     }
 
@@ -271,6 +416,14 @@ class AdbNotesProvider : ContentProvider() {
     companion object {
         // Android's reserved UID for processes launched by adb shell.
         private const val SHELL_UID = 2000
+        private const val TAG = "AdbNotesProvider"
+        private val WRITE_MODES = setOf("w", "wt", "rwt")
+        private const val ATTACH_ONLY = "attach"
+        private val uploadLock = Any()
+        /** Imports uploads off the main thread once the ADB shell closes them. */
+        private val importHandler by lazy {
+            Handler(HandlerThread("AdbImageImport").apply { start() }.looper)
+        }
         private val NOTE_ID_COLUMNS = listOf("id", "type", "folder", "title")
         private val INDEX_COLUMNS = NOTE_ID_COLUMNS + "format"
         private val NOTE_COLUMNS =

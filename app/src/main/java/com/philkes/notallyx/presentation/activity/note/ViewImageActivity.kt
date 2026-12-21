@@ -27,6 +27,7 @@ import com.philkes.notallyx.presentation.activity.note.EditActivity.Companion.EX
 import com.philkes.notallyx.presentation.add
 import com.philkes.notallyx.presentation.collectIn
 import com.philkes.notallyx.presentation.setCancelButton
+import com.philkes.notallyx.presentation.view.note.InlineImages
 import com.philkes.notallyx.presentation.view.note.image.ImageAdapter
 import com.philkes.notallyx.utils.SUBFOLDER_IMAGES
 import com.philkes.notallyx.utils.getCurrentImagesDirectory
@@ -89,7 +90,7 @@ class ViewImageActivity : LockedActivity<ActivityViewImageBinding>() {
                 database?.let {
                     withContext(Dispatchers.IO) { database.getBaseNoteDao().getImages(id) }
                 } ?: return@collectIn
-            val original = Converters.jsonToFiles(json)
+            val original = InlineImages.attachedOnly(Converters.jsonToFiles(json))
             val images = ArrayList<FileAttachment>(original.size)
             original.filterNotTo(images) { image -> deletedImages.contains(image) }
 

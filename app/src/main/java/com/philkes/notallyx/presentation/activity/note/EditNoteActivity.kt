@@ -1,6 +1,7 @@
 package com.philkes.notallyx.presentation.activity.note
 
 import android.content.Intent
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
@@ -13,11 +14,13 @@ import android.text.style.LeadingMarginSpan
 import android.text.style.StyleSpan
 import android.text.style.TtsSpan
 import android.text.style.URLSpan
+import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.View.GONE
 import android.view.View.VISIBLE
 import android.view.ViewGroup
 import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.appcompat.widget.TooltipCompat
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.doOnLayout
@@ -27,9 +30,12 @@ import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePaddingRelative
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.radiobutton.MaterialRadioButton
+import com.google.android.material.slider.Slider
 import com.philkes.notallyx.R
+import com.philkes.notallyx.data.model.FileAttachment
 import com.philkes.notallyx.data.model.NoteFormat
 import com.philkes.notallyx.data.model.NoteViewMode
 import com.philkes.notallyx.data.model.Type
@@ -51,6 +57,13 @@ import com.philkes.notallyx.presentation.showToast
 import com.philkes.notallyx.presentation.view.misc.highlightableview.HighlightSpan
 import com.philkes.notallyx.presentation.view.note.ChapterArrowSpan
 import com.philkes.notallyx.presentation.view.note.ChapterPreview
+import com.philkes.notallyx.presentation.view.note.CropImageView
+import com.philkes.notallyx.presentation.view.note.InlineImage
+import com.philkes.notallyx.presentation.view.note.InlineImageSpan
+import com.philkes.notallyx.presentation.view.note.InlineImages
+import com.philkes.notallyx.presentation.view.note.InlineImages.imageAt
+import com.philkes.notallyx.presentation.view.note.InlineImages.setImage
+import com.philkes.notallyx.presentation.view.note.LiveRange
 import com.philkes.notallyx.presentation.view.note.MAX_TOC_DEPTH
 import com.philkes.notallyx.presentation.view.note.MarkdownChapter
 import com.philkes.notallyx.presentation.view.note.MarkdownHeading
@@ -59,11 +72,17 @@ import com.philkes.notallyx.presentation.view.note.NoteLinesDrawable
 import com.philkes.notallyx.presentation.view.note.TextFormattingAdapter
 import com.philkes.notallyx.presentation.view.note.action.Action
 import com.philkes.notallyx.presentation.view.note.action.AddNoteBottomSheet
+import com.philkes.notallyx.presentation.view.note.applyMarkdownLiveStyle
 import com.philkes.notallyx.presentation.view.note.markdownChapters
 import com.philkes.notallyx.presentation.view.note.markdownHeadings
+import com.philkes.notallyx.presentation.view.note.markdownLiveRanges
+import com.philkes.notallyx.presentation.view.note.markdownRenderedOffset
+import com.philkes.notallyx.presentation.view.note.markdownSourceOffset
+import com.philkes.notallyx.presentation.view.note.removeMarkdownLiveStyle
 import com.philkes.notallyx.presentation.view.note.renderMarkdown
 import com.philkes.notallyx.presentation.view.note.revealedAt
 import com.philkes.notallyx.presentation.view.note.tableOfContents
+import com.philkes.notallyx.presentation.viewmodel.preference.EditAction
 import com.philkes.notallyx.presentation.viewmodel.preference.NotallyXPreferences.Companion.DEFAULT_TOC_DEPTH
 import com.philkes.notallyx.presentation.viewmodel.preference.markdownBlankLineScale
 import com.philkes.notallyx.presentation.widget.WidgetProvider
@@ -74,6 +93,7 @@ import com.philkes.notallyx.utils.findAllOccurrences
 import com.philkes.notallyx.utils.log
 import com.philkes.notallyx.utils.openNote
 import com.philkes.notallyx.utils.wrapWithChooser
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -97,6 +117,15 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     private var markdownPreviewScale = 1f
     private var editingMarkdown = false
     private var lastPreviewTouch: Pair<Float, Float>? = null
+    private var lastBodyTouch: Pair<Float, Float>? = null
+    private var inlineImageJob: Job? = null
+    /**
+     * Source offset of the cursor when Markdown editing ended and its line's distance from the top
+     * of the visible area, so the preview shows that line at the same height.
+     */
+    private var previewAnchor: Pair<Int, Int>? = null
+    /** Cursor in the Markdown source when editing last ended, where images get inserted. */
+    private var lastSourceCursor: Int? = null
     private var lastContentTouchY = -1f
     private var keyboardVisible = false
     private var pendingWidgetOffset: Int? = null
@@ -155,7 +184,11 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     }
 
     /** @param sourceOffset cursor position in the source, the end of the body if `null` */
-    private fun startBodyEditing(sourceOffset: Int? = null) {
+    /**
+     * @param sourceOffset cursor position in the source, the end of the body if `null`
+     * @param anchorY keeps the cursor's line this far below the top of the visible area
+     */
+    private fun startBodyEditing(sourceOffset: Int? = null, anchorY: Int? = null) {
         if (isMarkdown) {
             if (!canEdit) return
             editingMarkdown = true
@@ -164,45 +197,86 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         binding.EnterBody.apply {
             requestFocus()
             if (canEdit) {
-                setSelection(sourceOffset?.coerceIn(0, length()) ?: length())
+                val cursor = sourceOffset?.coerceIn(0, length()) ?: length()
+                setSelection(cursor)
                 showKeyboard(this)
+                if (anchorY != null) {
+                    // The editor scrolls to its cursor on its own, correct that afterwards
+                    binding.ScrollView.doOnPreDraw {
+                        keepLineAt(this, cursor, anchorY)
+                        binding.ScrollView.post { keepLineAt(this, cursor, anchorY) }
+                    }
+                }
             }
         }
     }
 
+    /** Distance of [view] from the top of the scrolled content. */
+    private fun View.topInScrollContent(): Int {
+        var y = 0
+        var view: View = this
+        while (true) {
+            y += view.top
+            val parent = view.parent as? View ?: return y
+            if (parent === binding.ScrollView) return y
+            view = parent
+        }
+    }
+
+    /** Distance of the line of [offset] from the top of the visible area, if laid out. */
+    private fun lineViewportY(view: TextView, offset: Int): Int? {
+        val layout = view.layout ?: return null
+        val line = layout.getLineForOffset(offset.coerceIn(0, layout.text.length))
+        return view.topInScrollContent() + view.totalPaddingTop + layout.getLineTop(line) -
+            binding.ScrollView.scrollY
+    }
+
+    /**
+     * Scrolls so the line of [offset] in [view] is [viewportY] below the top of the visible area.
+     */
+    private fun keepLineAt(view: TextView, offset: Int, viewportY: Int) {
+        val layout = view.layout ?: return
+        val line = layout.getLineForOffset(offset.coerceIn(0, layout.text.length))
+        val lineY = view.topInScrollContent() + view.totalPaddingTop + layout.getLineTop(line)
+        binding.ScrollView.scrollTo(0, (lineY - viewportY).coerceAtLeast(0))
+    }
+
+    /** Shows the line edited last at the height it had in the editor, see [previewAnchor]. */
+    private fun applyPreviewAnchor(): Boolean {
+        val (sourceOffset, viewportY) = previewAnchor ?: return false
+        previewAnchor = null
+        val source = markdownPreviewSource ?: return false
+        val rendered = markdownRenderedOffset(renderedMarkdown, source, sourceOffset)
+        val visible = chapterPreview?.visibleOffset(rendered) ?: rendered
+        binding.ScrollView.doOnPreDraw { keepLineAt(binding.MarkdownPreview, visible, viewportY) }
+        return true
+    }
+
     /**
      * Maps the tapped position in the rendered preview to the matching position in the Markdown
-     * source: the tapped word's occurrence closest to the proportional position wins.
+     * source, within the block it belongs to, see [markdownSourceOffset].
+     *
+     * @return the source offset and the tapped line's distance from the top of the visible area
      */
-    private fun previewTapToSourceOffset(): Int? {
+    private fun previewTapToSourceOffset(): Pair<Int, Int?>? {
         val (x, y) = lastPreviewTouch ?: return null
-        val rendered = renderedMarkdown.toString()
         val source = notallyModel.body.toString()
-        if (rendered.isEmpty() || source.isEmpty()) return null
+        if (renderedMarkdown.isEmpty() || source.isEmpty()) return null
         val visible = binding.MarkdownPreview.getOffsetForPosition(x, y).coerceAtLeast(0)
         val offset =
-            (chapterPreview?.originalOffset(visible) ?: visible).coerceAtMost(rendered.length)
-        val estimate = (source.length.toLong() * offset / rendered.length).toInt()
-        val wordStart =
-            rendered.lastIndexOfAny(charArrayOf(' ', '\n', '\u00A0'), offset - 1).let { it + 1 }
-        val wordEnd =
-            rendered.indexOfAny(charArrayOf(' ', '\n', '\u00A0'), offset).let {
-                if (it < 0) rendered.length else it
-            }
-        val word = rendered.substring(wordStart, wordEnd)
-        if (word.isBlank()) return estimate
-        val matches =
-            generateSequence(source.indexOf(word)) { previous ->
-                    source.indexOf(word, previous + 1).takeIf { it >= 0 }
-                }
-                .takeWhile { it >= 0 }
-                .take(MAX_TAP_MATCHES)
-        val match = matches.minByOrNull { kotlin.math.abs(it - estimate) } ?: return estimate
-        return match + (offset - wordStart).coerceIn(0, word.length)
+            (chapterPreview?.originalOffset(visible) ?: visible).coerceAtMost(
+                renderedMarkdown.length
+            )
+        return markdownSourceOffset(renderedMarkdown, source, offset) to
+            lineViewportY(binding.MarkdownPreview, visible)
     }
 
     private fun stopMarkdownEditing() {
         if (!editingMarkdown) return
+        lastSourceCursor = binding.EnterBody.selectionStart.takeIf { it >= 0 }
+        previewAnchor = lastSourceCursor?.let { cursor ->
+            lineViewportY(binding.EnterBody, cursor)?.let { cursor to it }
+        }
         editingMarkdown = false
         updateMarkdownPreview()
     }
@@ -300,6 +374,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             val textChanged = !notallyModel.body.toString().contentEquals(text)
             notallyModel.body = text
             if (textChanged) {
+                scheduleLiveStyle()
                 if (binding.MarkdownPreview.isVisible) updateMarkdownPreview()
                 else updateSearchResults(search.query)
                 updateJumpButtonsVisibility()
@@ -367,6 +442,69 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         binding.EnterBody.text = notallyModel.body
         setupEditor()
         updateMarkdownPreview()
+        scheduleLiveStyle()
+    }
+
+    private val liveEditing: Boolean
+        get() = isMarkdown && preferences.markdownLiveEditing.value
+
+    private var liveRanges: Pair<String, List<LiveRange>>? = null
+    private val liveStyleRunnable = Runnable { applyLiveStyle() }
+
+    /** Restyles once the current text or cursor change is done, see [applyLiveStyle]. */
+    private fun scheduleLiveStyle() {
+        binding.EnterBody.removeCallbacks(liveStyleRunnable)
+        binding.EnterBody.post(liveStyleRunnable)
+    }
+
+    /**
+     * Shows Markdown in its rendered look while editing, with the syntax visible only on the lines
+     * holding the cursor. The text itself stays the Markdown source.
+     */
+    private fun applyLiveStyle() {
+        val text = binding.EnterBody.text ?: return
+        if (liveEditing) {
+            val source = text.toString()
+            val ranges =
+                liveRanges?.takeIf { it.first == source }?.second
+                    ?: markdownLiveRanges(source).also { liveRanges = source to it }
+            applyMarkdownLiveStyle(
+                text,
+                ranges,
+                binding.EnterBody.selectionStart.coerceAtLeast(0),
+                binding.EnterBody.selectionEnd.coerceAtLeast(0),
+            )
+        } else {
+            liveRanges = null
+            removeMarkdownLiveStyle(text)
+        }
+        refreshInlineImages()
+    }
+
+    private fun toggleLiveEditing() {
+        preferences.markdownLiveEditing.save(!preferences.markdownLiveEditing.value)
+        updateBottomActions(preferences.editNoteActivityBottomAction.value)
+        scheduleLiveStyle()
+    }
+
+    override fun updateBottomActions(bottomAction: EditAction) {
+        super.updateBottomActions(bottomAction)
+        if (!isMarkdown || !canEdit) return
+        binding.BottomAppBarRight.apply {
+            val live = preferences.markdownLiveEditing.value
+            val button =
+                addIconButton(
+                    if (live) R.string.markdown_show_source else R.string.markdown_live_editing,
+                    if (live) R.drawable.code else R.drawable.visibility,
+                    colorInt,
+                    marginStart = 0,
+                ) {
+                    toggleLiveEditing()
+                }
+            // Next to the view mode toggle, always one tap away
+            removeView(button)
+            addView(button, 0)
+        }
     }
 
     override fun extraNoteActions(): List<Action> =
@@ -482,17 +620,28 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         binding.CollapseChapters.isEnabled = foldable.any { it.start !in folded }
         chapterPreview =
             if (foldable.isEmpty() && entries.isEmpty()) null
-            else ChapterPreview(this, renderedMarkdown, entries, foldable, folded, ::chapterArrow)
+            else
+                ChapterPreview(
+                    this,
+                    renderedMarkdown,
+                    entries,
+                    foldable,
+                    folded,
+                    ::chapterArrow,
+                    ::chapterToggle,
+                )
         // Reserve the normal text inset for the arrows, including on wrapped headings.
         val margin = chapterMargin
         binding.MarkdownPreview.updatePaddingRelative(start = if (foldable.isEmpty()) margin else 0)
         if (foldable.isNotEmpty()) {
             chapterPreview?.text?.apply {
+                // It replaces the padding, so it must come before every other leading margin:
+                // Android draws them in span order, quote stripes would otherwise touch the edge.
                 setSpan(
                     LeadingMarginSpan.Standard(margin),
                     0,
                     length,
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE or (1 shl Spanned.SPAN_PRIORITY_SHIFT),
                 )
             }
         }
@@ -501,6 +650,20 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         binding.MarkdownPreview.doOnLayout { updateJumpButtonsVisibility() }
     }
 
+    /** Folds or unfolds [chapter] when its arrow or heading number is tapped. */
+    private fun chapterToggle(chapter: MarkdownChapter, collapsed: Boolean): ClickableSpan =
+        object : ClickableSpan() {
+            override fun onClick(widget: View) {
+                previewLinkTapped = true
+                saveFolds(if (collapsed) folded - chapter.start else folded + chapter.start)
+            }
+
+            // Keep the look of the arrow and the heading, no link color or underline
+            override fun updateDrawState(ds: TextPaint) {
+                ds.isUnderlineText = false
+            }
+        }
+
     private fun chapterArrow(chapter: MarkdownChapter, collapsed: Boolean): CharSequence {
         val symbol = getString(if (collapsed) R.string.chapter_closed else R.string.chapter_open)
         val label =
@@ -508,17 +671,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                 if (collapsed) R.string.chapter_expand else R.string.chapter_collapse,
                 chapter.title,
             )
-        val toggle =
-            object : ClickableSpan() {
-                override fun onClick(widget: View) {
-                    previewLinkTapped = true
-                    saveFolds(if (collapsed) folded - chapter.start else folded + chapter.start)
-                }
-
-                override fun updateDrawState(ds: TextPaint) {
-                    ds.isUnderlineText = false
-                }
-            }
+        val toggle = chapterToggle(chapter, collapsed)
         return SpannableString(symbol).apply {
             setSpan(
                 LeadingMarginSpan.Standard(-chapterMargin, 0),
@@ -672,6 +825,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                 // Unchanged source: show the cached rendering at once so the scroll position stays
                 markdownPreviewJob?.cancel()
                 displayChapters()
+                applyPreviewAnchor()
                 if (isInSearchMode()) updateSearchResults(search.query)
                 binding.MarkdownPreview.doOnLayout { updateJumpButtonsVisibility() }
                 return
@@ -679,12 +833,18 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             markdownPreviewJob?.cancel()
             markdownPreviewSource = null
             val scrollY = binding.ScrollView.scrollY
+            val imageWidth = previewTextWidth()
             // Keep the previous rendering until the new one is ready, so the content does not
             // collapse and reset the scroll position
             markdownPreviewJob = lifecycleScope.launch {
                 val (rendered, titles, sections) =
                     withContext(Dispatchers.IO) {
-                        val text = renderMarkdown(source, blankLineScale)
+                        val text =
+                            InlineImages.render(
+                                this@EditNoteActivity,
+                                renderMarkdown(source, blankLineScale),
+                                imageWidth,
+                            )
                         val titles = text.markdownHeadings()
                         Triple(text, titles, text.markdownChapters(titles))
                     }
@@ -697,8 +857,9 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                 displayChapters()
                 scrollToWidgetRow()
                 if (isInSearchMode()) updateSearchResults(search.query)
+                val anchored = applyPreviewAnchor()
                 binding.MarkdownPreview.doOnLayout {
-                    binding.ScrollView.scrollTo(0, scrollY)
+                    if (!anchored) binding.ScrollView.scrollTo(0, scrollY)
                     updateJumpButtonsVisibility()
                 }
             }
@@ -709,6 +870,393 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             if (isInSearchMode()) updateSearchResults(search.query)
             binding.EnterBody.doOnLayout { updateJumpButtonsVisibility() }
         }
+    }
+
+    /**
+     * Width of the preview text. Opened from a widget, the first rendering starts before layout, so
+     * fall back to the screen width instead of leaving the image markers as text.
+     */
+    private fun previewTextWidth(): Int {
+        val view = binding.MarkdownPreview
+        val width =
+            view.width.takeIf { it > 0 }
+                ?: binding.ScrollView.width.takeIf { it > 0 }
+                ?: resources.displayMetrics.widthPixels
+        // With foldable chapters the start padding moves into a margin span of the same size
+        return width - chapterMargin - view.paddingEnd
+    }
+
+    private fun bodyTextWidth(): Int {
+        val view = binding.EnterBody
+        return view.width - view.totalPaddingLeft - view.totalPaddingRight
+    }
+
+    /**
+     * Shows the inline images in the editor, in place of their markers. This also holds for the
+     * Markdown source, as a marker is nothing to edit by hand.
+     */
+    private fun refreshInlineImages() {
+        val text = binding.EnterBody.text ?: return
+        val existing = text.getSpans(0, text.length, InlineImageSpan::class.java)
+        // Images always show, also in Markdown source: their marker is nothing to edit by hand
+        val markers = InlineImages.find(text)
+        fun Spanned.matches(span: InlineImageSpan, image: InlineImage) =
+            getSpanStart(span) == image.start &&
+                getSpanEnd(span) == image.end &&
+                span.image.name == image.name &&
+                span.image.widthPercent == image.widthPercent
+        existing.forEach { span ->
+            if (markers.none { text.matches(span, it) }) text.removeSpan(span)
+        }
+        val missing = markers.filter { image ->
+            text.getSpans(image.start, image.end, InlineImageSpan::class.java).none {
+                text.matches(it, image)
+            }
+        }
+        if (missing.isEmpty()) return
+        val width = bodyTextWidth()
+        if (width <= 0) {
+            binding.EnterBody.doOnLayout { if (bodyTextWidth() > 0) refreshInlineImages() }
+            return
+        }
+        inlineImageJob?.cancel()
+        inlineImageJob = lifecycleScope.launch {
+            val spans =
+                withContext(Dispatchers.IO) {
+                    missing.mapNotNull { InlineImages.span(this@EditNoteActivity, it, width) }
+                }
+            val current = binding.EnterBody.text ?: return@launch
+            val currentMarkers = InlineImages.find(current)
+            // The text may have changed while loading, only show images whose marker is unchanged
+            spans
+                .filter { span ->
+                    currentMarkers.any {
+                        it.start == span.image.start &&
+                            it.end == span.image.end &&
+                            it.name == span.image.name &&
+                            it.widthPercent == span.image.widthPercent
+                    }
+                }
+                .forEach { current.setImage(it) }
+        }
+    }
+
+    /** The marker of the image at the last long-pressed position, in the note's source text. */
+    private fun pressedImage(fromPreview: Boolean): InlineImage? {
+        val (x, y) = (if (fromPreview) lastPreviewTouch else lastBodyTouch) ?: return null
+        return sourceImageAt(fromPreview, x, y)
+    }
+
+    /** The marker in the note's source of the image shown at [x], [y], if any. */
+    private fun sourceImageAt(fromPreview: Boolean, x: Float, y: Float): InlineImage? {
+        val view = if (fromPreview) binding.MarkdownPreview else binding.EnterBody
+        val text = view.text as? Spanned ?: return null
+        val span = text.imageAt(view.getOffsetForPosition(x, y)) ?: return null
+        return sourceImage(span, text, fromPreview)
+    }
+
+    private fun sourceImage(
+        span: InlineImageSpan,
+        text: Spanned,
+        fromPreview: Boolean,
+    ): InlineImage? {
+        val source = binding.EnterBody.text ?: return null
+        return if (fromPreview) {
+            InlineImages.find(source, span.image.name, span.image.occurrence)
+        } else {
+            val start = text.getSpanStart(span)
+            InlineImages.find(source).firstOrNull { it.start == start }
+        }
+    }
+
+    /**
+     * Resizes an image with two fingers. While pinching, only the drawing scales, the new width is
+     * saved to the marker when the fingers lift.
+     */
+    private inner class ImagePinch(private val fromPreview: Boolean) :
+        ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        val detector = ScaleGestureDetector(this@EditNoteActivity, this)
+        private var image: InlineImage? = null
+        private var span: InlineImageSpan? = null
+        private var startWidth = 0
+        private var startHeight = 0
+        private var scale = 1f
+        /** Set from the second finger until all fingers lift, so the text ignores the gesture. */
+        var active = false
+            private set
+
+        private val view
+            get() = if (fromPreview) binding.MarkdownPreview else binding.EnterBody
+
+        fun onTouch(event: android.view.MotionEvent): Boolean {
+            if (!canEdit) return false
+            if (event.actionMasked == android.view.MotionEvent.ACTION_POINTER_DOWN) {
+                val text = view.text as? Spanned
+                val x = (event.getX(0) + event.getX(1)) / 2
+                val y = (event.getY(0) + event.getY(1)) / 2
+                if (text?.imageAt(view.getOffsetForPosition(x, y)) != null) {
+                    active = true
+                    // Keep the scroll view from taking over the gesture
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
+                    // The first finger already reached the text: stop its long press and selection
+                    val cancel =
+                        android.view.MotionEvent.obtain(event).apply {
+                            action = android.view.MotionEvent.ACTION_CANCEL
+                        }
+                    view.onTouchEvent(cancel)
+                    cancel.recycle()
+                }
+            }
+            if (active) detector.onTouchEvent(event)
+            val consumed = active
+            if (
+                event.actionMasked == android.view.MotionEvent.ACTION_UP ||
+                    event.actionMasked == android.view.MotionEvent.ACTION_CANCEL
+            ) {
+                active = false
+            }
+            return consumed
+        }
+
+        override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+            val text = view.text as? Spanned ?: return false
+            val pinched =
+                text.imageAt(view.getOffsetForPosition(detector.focusX, detector.focusY))
+                    ?: return false
+            image = sourceImage(pinched, text, fromPreview) ?: return false
+            span = pinched
+            pinched.drawable.bounds.let {
+                startWidth = it.width()
+                startHeight = it.height()
+            }
+            scale = 1f
+            return true
+        }
+
+        override fun onScale(detector: ScaleGestureDetector): Boolean {
+            val image = image ?: return false
+            scale *= detector.scaleFactor
+            val factor = widthPercent(image) / image.widthPercent.toFloat()
+            span
+                ?.drawable
+                ?.setBounds(
+                    0,
+                    0,
+                    (startWidth * factor).toInt(),
+                    (startHeight * factor).toInt(),
+                )
+            view.invalidate()
+            return true
+        }
+
+        override fun onScaleEnd(detector: ScaleGestureDetector) {
+            val image = image ?: return
+            this.image = null
+            span = null
+            resizeImage(image, widthPercent(image))
+        }
+
+        private fun widthPercent(image: InlineImage) =
+            ((image.widthPercent * scale / 5).roundToInt() * 5).coerceIn(
+                InlineImages.MIN_WIDTH_PERCENT,
+                100,
+            )
+    }
+
+    private val previewPinch by lazy { ImagePinch(fromPreview = true) }
+    private val bodyPinch by lazy { ImagePinch(fromPreview = false) }
+
+    private fun showImageOptions(fromPreview: Boolean): Boolean {
+        if (!canEdit) return false
+        val image = pressedImage(fromPreview) ?: return false
+        val slider =
+            Slider(this).apply {
+                valueFrom = InlineImages.MIN_WIDTH_PERCENT.toFloat()
+                valueTo = 100f
+                stepSize = 5f
+                value = (image.widthPercent / 5 * 5).toFloat().coerceIn(valueFrom, valueTo)
+            }
+        lateinit var dialog: androidx.appcompat.app.AlertDialog
+        fun textButton(text: Int, onClick: () -> Unit) =
+            MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
+                setText(text)
+                setOnClickListener {
+                    dialog.dismiss()
+                    onClick()
+                }
+            }
+        val content =
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(24.dp, 16.dp, 24.dp, 0)
+                addView(slider)
+                addView(
+                    LinearLayout(context).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        addView(
+                            textButton(R.string.crop_image) {
+                                cropImage(image, slider.value.toInt())
+                            }
+                        )
+                        addView(textButton(R.string.remove_from_text) { confirmRemoveImage(image) })
+                    }
+                )
+            }
+        dialog =
+            MaterialAlertDialogBuilder(this)
+                .setTitle(getString(R.string.inline_image_width, slider.value.toInt()))
+                .setView(content)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    resizeImage(image, slider.value.toInt())
+                }
+                .setCancelButton()
+                .show()
+        slider.addOnChangeListener { _, value, _ ->
+            dialog.setTitle(getString(R.string.inline_image_width, value.toInt()))
+        }
+        return true
+    }
+
+    /** Lets the user pick the visible part of [image], the file itself stays unchanged. */
+    private fun cropImage(image: InlineImage, widthPercent: Int) {
+        showCropDialog(image.name, image.crop) { crop ->
+            replaceMarker(image, InlineImages.marker(image.name, widthPercent, crop))
+        }
+    }
+
+    /**
+     * Lets the user pick the visible part of an image, the file itself stays unchanged.
+     *
+     * @param onCrop called with the chosen part, `null` for the whole image
+     * @param onCancel called when the dialog closes without a choice
+     */
+    private fun showCropDialog(
+        name: String,
+        initial: RectF?,
+        onCancel: () -> Unit = {},
+        onCrop: (RectF?) -> Unit,
+    ) {
+        lifecycleScope.launch {
+            val width = minOf(resources.displayMetrics.widthPixels, CROP_PREVIEW_WIDTH)
+            val bitmap =
+                withContext(Dispatchers.IO) {
+                    InlineImages.load(this@EditNoteActivity, name, width)
+                }
+            if (bitmap == null) {
+                onCancel()
+                return@launch
+            }
+            val cropView =
+                CropImageView(this@EditNoteActivity, bitmap, initial).apply {
+                    setPadding(24.dp, 16.dp, 24.dp, 0)
+                }
+            var chosen = false
+            MaterialAlertDialogBuilder(this@EditNoteActivity)
+                .setTitle(R.string.crop_image)
+                .setView(cropView)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    chosen = true
+                    onCrop(RectF(cropView.crop))
+                }
+                .setNeutralButton(R.string.crop_whole_image) { _, _ ->
+                    chosen = true
+                    onCrop(null)
+                }
+                .setCancelButton()
+                .setOnDismissListener { if (!chosen) onCancel() }
+                .show()
+        }
+    }
+
+    /** Replaces the marker of [image] in the source, the change history records it. */
+    private fun replaceMarker(image: InlineImage, replacement: String) {
+        val text = binding.EnterBody.text ?: return
+        val current =
+            InlineImages.find(text, image.name, image.occurrence)?.takeIf {
+                it.start == image.start
+            } ?: return
+        var end = current.end
+        if (replacement.isEmpty() && end < text.length && text[end] == '\n') end++
+        text.replace(current.start, end, replacement)
+    }
+
+    private fun resizeImage(image: InlineImage, widthPercent: Int) {
+        if (widthPercent == image.widthPercent) return
+        replaceMarker(image, InlineImages.marker(image.name, widthPercent, image.crop))
+    }
+
+    private fun confirmRemoveImage(image: InlineImage) {
+        val attachment = notallyModel.images.value.firstOrNull { it.localName == image.name }
+        if (attachment == null) {
+            replaceMarker(image, "")
+            return
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.delete_inline_image_file)
+            .setMessage(R.string.delete_inline_image_file_message)
+            .setNegativeButton(R.string.keep_attachment) { _, _ -> replaceMarker(image, "") }
+            .setPositiveButton(R.string.delete_image_file) { _, _ ->
+                removeImageMarkers(listOf(image.name))
+                notallyModel.deleteImages(arrayListOf(attachment))
+            }
+            .show()
+    }
+
+    private fun removeImageMarkers(names: Collection<String>) {
+        val text = binding.EnterBody.text ?: return
+        // Remove back to front so the earlier offsets stay valid
+        InlineImages.find(text)
+            .filter { it.name in names }
+            .asReversed()
+            .forEach { image ->
+                var end = image.end
+                if (end < text.length && text[end] == '\n') end++
+                text.delete(image.start, end)
+            }
+    }
+
+    override fun onImagesDeleted(images: List<FileAttachment>) {
+        removeImageMarkers(images.map { it.localName })
+    }
+
+    /** Crops each image one after the other, then inserts those not cancelled at the cursor. */
+    override fun insertInlineImages(images: List<FileAttachment>) {
+        if (images.isEmpty()) return
+        // Opening the menu ends Markdown editing, insert where its cursor was. Without one, append.
+        val atCursor = !isMarkdown || editingMarkdown
+        val cursor =
+            if (atCursor) binding.EnterBody.selectionEnd.takeIf { it >= 0 } else lastSourceCursor
+        val markers = ArrayList<String>()
+        val cancelled = ArrayList<FileAttachment>()
+        fun next(index: Int) {
+            val image = images.getOrNull(index)
+            if (image == null) {
+                // A cancelled image was never shown, so it must not stay as a hidden attachment
+                if (cancelled.isNotEmpty()) notallyModel.deleteImages(cancelled)
+                if (markers.isNotEmpty()) insertMarkers(markers, cursor, atCursor)
+                return
+            }
+            showCropDialog(
+                image.localName,
+                null,
+                onCancel = {
+                    cancelled.add(image)
+                    next(index + 1)
+                },
+            ) { crop ->
+                markers.add(InlineImages.marker(image.localName, crop = crop))
+                next(index + 1)
+            }
+        }
+        next(0)
+    }
+
+    private fun insertMarkers(markers: List<String>, cursor: Int?, atCursor: Boolean) {
+        val text = binding.EnterBody.text ?: return
+        val (position, insertion) = InlineImages.insertion(text, cursor, markers)
+        text.insert(position, insertion)
+        lastSourceCursor = position + insertion.length
+        if (atCursor) binding.EnterBody.setSelection(position + insertion.length)
     }
 
     private fun setupEditor() {
@@ -724,18 +1272,31 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                     lastPreviewTouch = event.x to event.y
                     previewLinkTapped = false
                 }
-                false
+                previewPinch.onTouch(event)
             }
+            setOnLongClickListener { showImageOptions(fromPreview = true) }
             setOnClickListener(
                 if (canEdit)
                     View.OnClickListener {
                         if (previewLinkTapped) previewLinkTapped = false
-                        else startBodyEditing(previewTapToSourceOffset())
+                        else {
+                            val tap = previewTapToSourceOffset()
+                            startBodyEditing(tap?.first, tap?.second)
+                        }
                     }
                 else null
             )
         }
         setupMovementMethod()
+        binding.EnterBody.apply {
+            setOnTouchListener { _, event ->
+                if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                    lastBodyTouch = event.x to event.y
+                }
+                bodyPinch.onTouch(event)
+            }
+            setOnLongClickListener { showImageOptions(fromPreview = false) }
+        }
         binding.EnterBody.customSelectionActionModeCallback =
             if (canFormatText) {
                 FormattingActionModeCallback(this, binding.EnterBody)
@@ -761,7 +1322,8 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                 }
             }
         } else {
-            binding.EnterBody.setOnSelectionChange { _, _ -> }
+            // Moving the cursor reveals the syntax of its line, see applyLiveStyle
+            binding.EnterBody.setOnSelectionChange { _, _ -> if (isMarkdown) scheduleLiveStyle() }
         }
         binding.ContentLayout.apply {
             setOnTouchListener { _, event ->
@@ -944,7 +1506,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     companion object {
         private const val EXTRA_SELECTION_START = "notallyx.intent.extra.EXTRA_SELECTION_START"
         private const val EXTRA_EDITING_MARKDOWN = "notallyx.intent.extra.EXTRA_EDITING_MARKDOWN"
-        private const val MAX_TAP_MATCHES = 200
+        private const val CROP_PREVIEW_WIDTH = 1080
         private const val EXTRA_SELECTION_END = "notallyx.intent.extra.EXTRA_SELECTION_END"
     }
 }

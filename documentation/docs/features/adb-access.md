@@ -52,6 +52,22 @@ Download an attachment by note ID, category and stored name. Use `localName` fro
 adb exec-out content read --uri content://com.philkes.notallyx.debug.adb/notes/42/attachments/audios/NAME.m4a > recording.m4a
 ```
 
+### Images in the text
+
+A text note shows an image inside its text through a line of its own in the body, for example `![](img:NAME.jpg?w=50)`. `NAME.jpg` is the `localName` of one of the note's `images`. `w` is the width in percent of the text width, from 10 to 100. An optional `crop=left,top,right,bottom` shows only part of the image, given as fractions of the original between 0 and 1. The file itself is never changed. To move, resize or crop an image, edit this line in the body. Images inside the text have a `localName` starting with `inline-`. They never show above the title or in the image viewer, and images without this prefix never show inside the text. Removing the line keeps the file with the note, hidden, so the line can be restored.
+
+Download an image to look at it with its `localName`:
+
+```sh
+adb exec-out content read --uri content://com.philkes.notallyx.debug.adb/notes/42/attachments/images/NAME.jpg > image.jpg
+```
+
+Upload an image with `content write`. The last path segment becomes its original name. NotallyX copies it into its storage under a new `localName` and attaches it to the note above the title. With `?inline=true` it becomes an image inside the text instead, shown at the end of the text; `&w=50` sets its width. The import finishes with the next access to the provider at the latest. Upload images one after the other and query the note afterwards: the result already contains the new image, find its `localName` by its `originalName` and move its line in the body if needed. Use `exec-out`/`exec-in` or a quoted shell command as below so binary data stays intact.
+
+```sh
+adb shell 'content write --uri "content://com.philkes.notallyx.debug.adb/notes/42/attachments/images/photo.jpg?inline=true&w=50"' < photo.jpg
+```
+
 Download a fresh NotallyX backup ZIP containing a SQLite snapshot and available attachments.
 The ZIP also contains the original UTF-8 source of each Markdown note under `markdown/`. Filenames use the note title and add a number when titles have the same filename. Untitled notes use `Note-<id>.md`.
 The export uses the configured backup password, if set. Because ZIP filenames remain visible in password-protected archives, these exports name every Markdown file `Note-<id>.md` instead of using its title.

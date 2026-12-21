@@ -29,9 +29,8 @@ class MarkdownTocAndLinksTest {
                 text.markdownHeadings().tableOfContents(2),
                 chapters,
                 folded,
-            ) { _, collapsed ->
-                if (collapsed) "> " else "v "
-            }
+                arrow = { _, collapsed -> if (collapsed) "> " else "v " },
+            )
         assertEquals("🙂\n> 1) Trip\nv 2) Hotel\nRoom", preview.text.toString())
         for (word in listOf("🙂", "Trip", "Hotel", "Room")) {
             val offset = text.indexOf(word)
@@ -45,6 +44,34 @@ class MarkdownTocAndLinksTest {
         )
         assertEquals(emptySet<Int>(), chapters.revealedAt(train, folded, includeHeading = true))
         assertEquals(setOf(train), chapters.revealedAt(train, folded, includeHeading = false))
+    }
+
+    @Test
+    fun headingNumbersOfFoldableChaptersToggleLikeTheirArrow() {
+        class Toggle(val start: Int, val collapsed: Boolean)
+        val text = renderMarkdown("# Trip\nSeat\n# Hotel\nRoom")
+        val chapters = text.markdownChapters(text.markdownHeadings())
+        val hotel = text.indexOf("Hotel")
+        val preview =
+            ChapterPreview(
+                    app,
+                    text,
+                    text.markdownHeadings().tableOfContents(1),
+                    chapters,
+                    folded = setOf(hotel),
+                    arrow = { _, collapsed -> if (collapsed) "> " else "v " },
+                    toggle = { chapter, collapsed -> Toggle(chapter.start, collapsed) },
+                )
+                .text
+        assertEquals("v 1) Trip\nSeat\n> 2) Hotel", preview.toString())
+        val toggles = preview.getSpans(0, preview.length, Toggle::class.java)
+        // Only the number carries the toggle, the title itself still starts editing
+        assertEquals(
+            listOf("1) ", "2) "),
+            toggles.map { preview.substring(preview.getSpanStart(it), preview.getSpanEnd(it)) },
+        )
+        assertEquals(listOf(false, true), toggles.map { it.collapsed })
+        assertEquals(hotel, toggles[1].start)
     }
 
     @Test

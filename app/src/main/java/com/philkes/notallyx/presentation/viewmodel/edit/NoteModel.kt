@@ -38,6 +38,7 @@ import com.philkes.notallyx.presentation.activity.note.reminders.RemindersActivi
 import com.philkes.notallyx.presentation.applySpans
 import com.philkes.notallyx.presentation.showToast
 import com.philkes.notallyx.presentation.view.misc.Progress
+import com.philkes.notallyx.presentation.view.note.InlineImages
 import com.philkes.notallyx.presentation.viewmodel.preference.NotallyXPreferences
 import com.philkes.notallyx.presentation.viewmodel.preference.TextSizeSp
 import com.philkes.notallyx.presentation.viewmodel.progress.AddFilesProgress
@@ -158,14 +159,28 @@ open class NoteModel(
         }
     }
 
-    fun addImages(uris: Array<Uri>) {
+    /**
+     * @param inline whether the images go inside the text instead of the strip above the title
+     * @param onAdded called on the main thread with the imported images
+     */
+    fun addImages(
+        uris: Array<Uri>,
+        inline: Boolean = false,
+        onAdded: ((List<FileAttachment>) -> Unit)? = null,
+    ) {
         /*
         Regenerate because the directory may have been deleted between the time of activity creation
         and image addition
          */
         imageRoot = app.getCurrentImagesDirectory()
         requireNotNull(imageRoot) { "imageRoot is null" }
-        addFiles(uris, imageRoot!!, FileType.IMAGE)
+        addFiles(
+            uris,
+            imageRoot!!,
+            FileType.IMAGE,
+            if (inline) InlineImages.FILE_PREFIX else "",
+            onAdded,
+        )
     }
 
     fun addFiles(uris: Array<Uri>) {
@@ -178,7 +193,13 @@ open class NoteModel(
         addFiles(uris, filesRoot!!, FileType.ANY)
     }
 
-    private fun addFiles(uris: Array<Uri>, directory: File, fileType: FileType) {
+    private fun addFiles(
+        uris: Array<Uri>,
+        directory: File,
+        fileType: FileType,
+        namePrefix: String = "",
+        onAdded: ((List<FileAttachment>) -> Unit)? = null,
+    ) {
         val errorWhileRenaming =
             if (fileType == FileType.IMAGE) {
                 R.string.error_while_renaming_image
@@ -193,7 +214,7 @@ open class NoteModel(
 
             uris.forEachIndexed { index, uri ->
                 val (fileAttachment, error) =
-                    app.importFile(uri, directory, fileType, errorWhileRenaming)
+                    app.importFile(uri, directory, fileType, errorWhileRenaming, null, namePrefix)
                 fileAttachment?.let { successes.add(it) }
                 error?.let { errors.add(it) }
                 addingFiles.value = AddFilesProgress(index + 1, uris.size)
@@ -221,6 +242,7 @@ open class NoteModel(
                         }
                     }
                 }
+                onAdded?.let { withContext(Dispatchers.Main) { it(successes) } }
             }
 
             if (errors.isNotEmpty()) {

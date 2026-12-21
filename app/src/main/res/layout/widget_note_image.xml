@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The image gets the weight 100, its width follows from the weight sum set per image -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/ImageRow"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal"
+    android:paddingStart="8dp"
+    android:paddingTop="4dp"
+    android:paddingEnd="16dp"
+    android:paddingBottom="4dp"
+    android:weightSum="100">
+
+    <ImageView
+        android:id="@+id/InlineImage"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="100"
+        android:adjustViewBounds="true"
+        android:contentDescription="@string/inline_image"
+        android:scaleType="fitStart" />
+
+</LinearLayout>

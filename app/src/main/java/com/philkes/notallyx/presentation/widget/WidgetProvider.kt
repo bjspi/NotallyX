@@ -49,6 +49,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
@@ -60,6 +61,18 @@ class WidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         when (intent.action) {
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_BOOT_COMPLETED -> {
+                val app = context.applicationContext as NotallyXApplication
+                val preferences = NotallyXPreferences.getInstance(app)
+                NoteShortcutWidgetProvider.updateWidgets(
+                    app,
+                    null,
+                    preferences.isLockEnabled && app.locked.value,
+                )
+                NewNoteWidgetProvider.updateWidgets(app)
+                renderAwaitingCompletion(app, preferences.getUpdatableWidgets())
+            }
             ACTION_NOTES_MODIFIED,
             Intent.ACTION_LOCALE_CHANGED -> {
                 val app = context.applicationContext as NotallyXApplication
@@ -312,15 +325,47 @@ class WidgetProvider : AppWidgetProvider() {
         val app = context.applicationContext as NotallyXApplication
         val preferences = NotallyXPreferences.getInstance(app)
 
-        appWidgetIds.forEach { id ->
-            val noteId = preferences.getWidgetData(id)
-            updateWidget(
-                app,
-                appWidgetManager,
-                id,
-                noteId,
-                locked = preferences.isLockEnabled && app.locked.value,
-            )
+        // After an app update, a reboot or a launcher restart Android shows the initial layout
+        // ("Select note") until this update arrives. The process may have been started just for
+        // this broadcast and is frozen or killed once it returns, so finish rendering first.
+        renderAwaitingCompletion(
+            app,
+            appWidgetIds.map { id -> id to preferences.getWidgetData(id) },
+        )
+    }
+
+    private fun renderAwaitingCompletion(
+        app: NotallyXApplication,
+        widgets: List<Pair<Int, Long>>,
+    ) {
+        val preferences = NotallyXPreferences.getInstance(app)
+        val manager = AppWidgetManager.getInstance(app)
+        val pending = goAsync()
+        MainScope().launch {
+            try {
+                // One job per widget: a newer render cancels only the job of its own widget
+                coroutineScope {
+                    widgets.forEach { (id, noteId) ->
+                        launch {
+                            try {
+                                renderWidget(
+                                    app,
+                                    manager,
+                                    id,
+                                    noteId,
+                                    locked = preferences.isLockEnabled && app.locked.value,
+                                )
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                withContext(Dispatchers.IO) { app.log(TAG, throwable = e) }
+                            }
+                        }
+                    }
+                }
+            } finally {
+                pending.finish()
+            }
         }
     }
 

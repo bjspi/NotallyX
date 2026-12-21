@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="about">Über</string>
-    <string name="add_images">Bilder hinzufügen</string>
+    <string name="add_images">Bilder anhängen</string>
     <string name="add_item">Eintrag hinzufügen</string>
     <string name="add_label">Label hinzufügen</string>
     <string name="add_reminder">Erinnerung hinzufügen</string>
@@ -431,4 +431,16 @@
     <string name="yearly">Jährlich</string>
     <string name="years">Jahre</string>
     <string name="your_notes_associated">Notizen, welche dieses Label verwenden, werden nicht gelöscht.</string>
+    <string name="inline_image">Bild</string>
+    <string name="insert_image_inline">Bild an Cursor einfügen</string>
+    <string name="inline_image_width">Bildbreite: %1$d %%</string>
+    <string name="remove_from_text">Aus Text entfernen</string>
+    <string name="delete_inline_image_file">Bilddatei auch löschen?</string>
+    <string name="delete_inline_image_file_message">Wenn du sie behältst, bleibt das Bild als Anhang in der Notiz. Löschen entfernt es aus dem App-Speicher und aus der ganzen Notiz.</string>
+    <string name="keep_attachment">Anhang behalten</string>
+    <string name="delete_image_file">Datei löschen</string>
+    <string name="crop_image">Zuschneiden</string>
+    <string name="crop_whole_image">Ganzes Bild</string>
+    <string name="markdown_live_editing">Markdown gerendert bearbeiten</string>
+    <string name="markdown_show_source">Markdown-Quelltext anzeigen</string>
 </resources>

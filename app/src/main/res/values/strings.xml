@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="about">About</string>
-    <string name="add_images">Add images</string>
+    <string name="add_images">Attach images</string>
     <string name="add_item">Add Item</string>
     <string name="add_label">Add label</string>
     <string name="add_reminder">Add Reminder</string>
@@ -436,4 +436,16 @@
     <string name="yearly">Yearly</string>
     <string name="years">Years</string>
     <string name="your_notes_associated">Your notes attached to this label will not be deleted</string>
+    <string name="inline_image">Image</string>
+    <string name="insert_image_inline">Insert image at cursor</string>
+    <string name="inline_image_width">Image width: %1$d%%</string>
+    <string name="remove_from_text">Remove from text</string>
+    <string name="delete_inline_image_file">Delete image file too?</string>
+    <string name="delete_inline_image_file_message">If you keep it, the image stays attached to the note. Deleting removes it from the app storage and from the whole note.</string>
+    <string name="keep_attachment">Keep attachment</string>
+    <string name="delete_image_file">Delete file</string>
+    <string name="crop_image">Crop</string>
+    <string name="crop_whole_image">Whole image</string>
+    <string name="markdown_live_editing">Edit Markdown rendered</string>
+    <string name="markdown_show_source">Show Markdown source</string>
 </resources>

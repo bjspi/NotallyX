@@ -24,6 +24,7 @@ import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.data.model.getNoteIdFromUrl
 import com.philkes.notallyx.data.model.getNoteTypeFromUrl
 import com.philkes.notallyx.data.model.isNoteUrl
+import com.philkes.notallyx.presentation.view.note.InlineImages
 import com.philkes.notallyx.presentation.view.note.prefix
 import com.philkes.notallyx.presentation.view.note.renderedBody
 import com.philkes.notallyx.presentation.viewmodel.preference.NotallyXPreferences
@@ -109,7 +110,9 @@ class WidgetFactory(
         if (
             note.body.length > MAX_INLINE_CHARS ||
                 note.items.size > MAX_INLINE_ROWS ||
-                note.items.sumOf { it.body.length } > MAX_INLINE_CHARS
+                note.items.sumOf { it.body.length } > MAX_INLINE_CHARS ||
+                // Image bitmaps would exceed the size limit, the service loads them row by row
+                InlineImages.find(note.body).isNotEmpty()
         )
             return null
         setNote(note)
@@ -139,7 +142,11 @@ class WidgetFactory(
         }
 
         return when (copy.type) {
-            Type.NOTE -> getNoteView(copy, position)
+            Type.NOTE ->
+                when (val row = noteRows.getOrNull(position)) {
+                    is WidgetNoteRow.Image -> getImageView(copy, row)
+                    else -> getNoteView(copy, position)
+                }
             Type.LIST ->
                 when (val row = rows.getOrNull(position)) {
                     // A stale position while the list changes renders as "Add item"
@@ -188,7 +195,9 @@ class WidgetFactory(
             val next = noteRows.getOrNull(position + 1)
             var indent = 0
             when (row) {
-                null -> setTextViewText(R.id.Note, "")
+                // Image rows have their own layout, see getImageView
+                null,
+                is WidgetNoteRow.Image -> setTextViewText(R.id.Note, "")
                 WidgetNoteRow.TocTitle -> {
                     setTextViewText(R.id.Note, bold(app.getString(R.string.table_of_contents)))
                     setOnClickFillInIntent(
@@ -250,6 +259,24 @@ class WidgetFactory(
                 }
             setViewPadding(R.id.LinearLayout, 8.dp, if (position == 0) 4.dp else 0, 16.dp, 0)
             setViewPadding(R.id.Note, indent, if (collapsed == null) 0 else 4.dp, 0, bottom)
+        }
+    }
+
+    private fun getImageView(note: BaseNote, row: WidgetNoteRow.Image): RemoteViews {
+        return RemoteViews(app.packageName, R.layout.widget_note_image).apply {
+            val image = row.image
+            // Size the bitmap for the widest widget, the launcher scales it to the actual width
+            val width =
+                minOf(app.resources.displayMetrics.widthPixels, MAX_IMAGE_WIDTH) *
+                    image.widthPercent / 100
+            val bitmap = InlineImages.load(app, image.name, width, image.crop, MAX_IMAGE_PIXELS)
+            if (bitmap != null) setImageViewBitmap(R.id.InlineImage, bitmap)
+            else setImageViewResource(R.id.InlineImage, R.drawable.add_images)
+            setFloat(R.id.ImageRow, "setWeightSum", 100f * 100f / image.widthPercent)
+            setOnClickFillInIntent(
+                R.id.ImageRow,
+                getWidgetOpenNoteIntent(note.type, note.id, row.start),
+            )
         }
     }
 
@@ -351,7 +378,7 @@ class WidgetFactory(
         setInt(viewId, "setColorFilter", color)
     }
 
-    override fun getViewTypeCount() = 4
+    override fun getViewTypeCount() = 5
 
     override fun hasStableIds(): Boolean {
         return false
@@ -367,5 +394,8 @@ class WidgetFactory(
         const val MAX_INLINE_CHARS = 32 * 1024
         const val MAX_INLINE_ROWS = 180
         const val MAX_INLINE_BYTES = 384 * 1024
+        const val MAX_IMAGE_WIDTH = 1080
+        /** About 800 KB per image, well below the Binder limit of a single row. */
+        const val MAX_IMAGE_PIXELS = 200_000
     }
 }

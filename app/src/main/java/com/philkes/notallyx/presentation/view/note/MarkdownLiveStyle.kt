@@ -1,0 +1,391 @@
+package com.philkes.notallyx.presentation.view.note
+
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.text.Editable
+import android.text.Layout
+import android.text.Spanned
+import android.text.TextPaint
+import android.text.style.CharacterStyle
+import android.text.style.LeadingMarginSpan
+import android.text.style.MetricAffectingSpan
+import android.text.style.ReplacementSpan
+import com.philkes.notallyx.presentation.dp
+import org.commonmark.ext.gfm.strikethrough.Strikethrough
+import org.commonmark.ext.gfm.strikethrough.StrikethroughExtension
+import org.commonmark.node.AbstractVisitor
+import org.commonmark.node.BlockQuote
+import org.commonmark.node.BulletList
+import org.commonmark.node.Code
+import org.commonmark.node.CustomNode
+import org.commonmark.node.Delimited
+import org.commonmark.node.Emphasis
+import org.commonmark.node.FencedCodeBlock
+import org.commonmark.node.Heading
+import org.commonmark.node.Link
+import org.commonmark.node.ListItem
+import org.commonmark.node.Node
+import org.commonmark.node.StrongEmphasis
+import org.commonmark.parser.IncludeSourceSpans
+import org.commonmark.parser.Parser
+
+/**
+ * Live preview while editing Markdown: the text stays the Markdown source, spans only change how it
+ * looks. Syntax such as `#` or `**` is hidden, except on the lines holding the cursor, so it can
+ * still be edited there. None of these spans is saved, see [MarkdownLiveSpan].
+ */
+enum class LiveKind {
+    /** Syntax that takes no space. */
+    HIDE,
+    HEADING,
+    BOLD,
+    ITALIC,
+    STRIKE,
+    CODE,
+    LINK,
+    QUOTE,
+    /** A list marker shown as a bullet. */
+    BULLET,
+    TASK_OPEN,
+    TASK_DONE,
+}
+
+/** @param level heading level for [LiveKind.HEADING] */
+data class LiveRange(val start: Int, val end: Int, val kind: LiveKind, val level: Int = 0) {
+    /** Whether this only shows while the cursor is elsewhere, as it replaces the source. */
+    val replacesSource
+        get() =
+            kind == LiveKind.HIDE ||
+                kind == LiveKind.BULLET ||
+                kind == LiveKind.TASK_OPEN ||
+                kind == LiveKind.TASK_DONE
+}
+
+private val liveParser =
+    Parser.builder()
+        .extensions(listOf(StrikethroughExtension.create()))
+        .includeSourceSpans(IncludeSourceSpans.BLOCKS_AND_INLINES)
+        .build()
+
+private val Node.start: Int?
+    get() = sourceSpans.firstOrNull()?.inputIndex
+
+private val Node.end: Int?
+    get() = sourceSpans.lastOrNull()?.let { it.inputIndex + it.length }
+
+/** The live preview styles of [source], see [applyMarkdownLiveStyle]. */
+fun markdownLiveRanges(source: String): List<LiveRange> {
+    val ranges = ArrayList<LiveRange>()
+    fun add(start: Int, end: Int, kind: LiveKind, level: Int = 0) {
+        if (start in 0 until end && end <= source.length) {
+            ranges.add(LiveRange(start, end, kind, level))
+        }
+    }
+    fun lineStart(offset: Int) = source.lastIndexOf('\n', offset - 1) + 1
+    fun lineEnd(offset: Int) =
+        source.indexOf('\n', offset).let { if (it < 0) source.length else it }
+
+    liveParser
+        .parse(source)
+        .accept(
+            object : AbstractVisitor() {
+                override fun visit(heading: Heading) {
+                    val start = heading.start
+                    val end = heading.end
+                    if (start != null && end != null) {
+                        val contentStart = heading.firstChild?.start
+                        val contentEnd = heading.lastChild?.end
+                        if (contentStart != null && contentEnd != null) {
+                            // ATX headings: hide "## " in front of the text
+                            if (source[start] == '#') add(start, contentStart, LiveKind.HIDE)
+                            add(contentStart, contentEnd, LiveKind.HEADING, heading.level)
+                        }
+                    }
+                    visitChildren(heading)
+                }
+
+                override fun visit(emphasis: Emphasis) {
+                    delimited(emphasis, LiveKind.ITALIC)
+                    visitChildren(emphasis)
+                }
+
+                override fun visit(strong: StrongEmphasis) {
+                    delimited(strong, LiveKind.BOLD)
+                    visitChildren(strong)
+                }
+
+                override fun visit(node: CustomNode) {
+                    if (node is Strikethrough) delimited(node, LiveKind.STRIKE)
+                    visitChildren(node)
+                }
+
+                private fun delimited(node: Node, kind: LiveKind) {
+                    val start = node.start ?: return
+                    val end = node.end ?: return
+                    val length = (node as? Delimited)?.openingDelimiter?.length ?: return
+                    if (end - start <= 2 * length) return
+                    add(start, start + length, LiveKind.HIDE)
+                    add(start + length, end - length, kind)
+                    add(end - length, end, LiveKind.HIDE)
+                }
+
+                override fun visit(code: Code) {
+                    val start = code.start ?: return
+                    val end = code.end ?: return
+                    var ticks = 0
+                    while (start + ticks < end && source[start + ticks] == '`') ticks++
+                    if (ticks == 0 || end - start <= 2 * ticks) return
+                    add(start, start + ticks, LiveKind.HIDE)
+                    add(start + ticks, end - ticks, LiveKind.CODE)
+                    add(end - ticks, end, LiveKind.HIDE)
+                }
+
+                override fun visit(link: Link) {
+                    val start = link.start
+                    val end = link.end
+                    val textStart = link.firstChild?.start
+                    val textEnd = link.lastChild?.end
+                    // Only "[text](url)": hide the brackets and the URL around the text
+                    if (
+                        start != null &&
+                            end != null &&
+                            textStart != null &&
+                            textEnd != null &&
+                            source[start] == '['
+                    ) {
+                        add(start, textStart, LiveKind.HIDE)
+                        add(textStart, textEnd, LiveKind.LINK)
+                        add(textEnd, end, LiveKind.HIDE)
+                    }
+                    visitChildren(link)
+                }
+
+                override fun visit(quote: BlockQuote) {
+                    val start = quote.start
+                    val end = quote.end
+                    if (start != null && end != null) {
+                        add(
+                            lineStart(start),
+                            lineEnd((end - 1).coerceAtLeast(start)),
+                            LiveKind.QUOTE,
+                        )
+                        quote.sourceSpans.forEach { span ->
+                            val marker = source.indexOf('>', span.inputIndex)
+                            if (marker in span.inputIndex until span.inputIndex + span.length) {
+                                val space = if (source.getOrNull(marker + 1) == ' ') 1 else 0
+                                add(marker, marker + 1 + space, LiveKind.HIDE)
+                            }
+                        }
+                    }
+                    visitChildren(quote)
+                }
+
+                override fun visit(item: ListItem) {
+                    val start = item.start
+                    if (start != null && item.parent is BulletList && source[start] in "-*+") {
+                        val task = TASK.find(source.substring(start, lineEnd(start)))
+                        when {
+                            task != null && task.groupValues[1] == " " ->
+                                add(start, start + task.value.length, LiveKind.TASK_OPEN)
+                            task != null ->
+                                add(start, start + task.value.length, LiveKind.TASK_DONE)
+                            else -> add(start, start + 1, LiveKind.BULLET)
+                        }
+                    }
+                    visitChildren(item)
+                }
+
+                override fun visit(block: FencedCodeBlock) {
+                    val start = block.start ?: return
+                    val end = block.end ?: return
+                    add(start, end, LiveKind.CODE)
+                }
+            }
+        )
+    return ranges
+}
+
+private val TASK = Regex("""^[-*+] \[([ xX])] """)
+
+/** Marks the spans of the live preview, so they can be replaced and are never saved. */
+interface MarkdownLiveSpan
+
+private class LiveHideSpan : ReplacementSpan(), MarkdownLiveSpan {
+    override fun getSize(
+        paint: Paint,
+        text: CharSequence?,
+        start: Int,
+        end: Int,
+        fm: Paint.FontMetricsInt?,
+    ) = 0
+
+    override fun draw(
+        canvas: Canvas,
+        text: CharSequence?,
+        start: Int,
+        end: Int,
+        x: Float,
+        top: Int,
+        y: Int,
+        bottom: Int,
+        paint: Paint,
+    ) {}
+}
+
+/** Shows [symbol] in place of the source, such as a bullet for "-". */
+private class LiveSymbolSpan(private val symbol: String) : ReplacementSpan(), MarkdownLiveSpan {
+    override fun getSize(
+        paint: Paint,
+        text: CharSequence?,
+        start: Int,
+        end: Int,
+        fm: Paint.FontMetricsInt?,
+    ): Int {
+        fm?.let { paint.getFontMetricsInt(it) }
+        return paint.measureText(symbol).toInt()
+    }
+
+    override fun draw(
+        canvas: Canvas,
+        text: CharSequence?,
+        start: Int,
+        end: Int,
+        x: Float,
+        top: Int,
+        y: Int,
+        bottom: Int,
+        paint: Paint,
+    ) {
+        canvas.drawText(symbol, x, y.toFloat(), paint)
+    }
+}
+
+private class LiveTypefaceSpan(private val style: Int, private val size: Float = 1f) :
+    MetricAffectingSpan(), MarkdownLiveSpan {
+    override fun updateDrawState(paint: TextPaint) = apply(paint)
+
+    override fun updateMeasureState(paint: TextPaint) = apply(paint)
+
+    private fun apply(paint: TextPaint) {
+        val current = paint.typeface ?: Typeface.DEFAULT
+        paint.typeface = Typeface.create(current, current.style or style)
+        paint.textSize *= size
+    }
+}
+
+private class LiveMonospaceSpan : MetricAffectingSpan(), MarkdownLiveSpan {
+    override fun updateDrawState(paint: TextPaint) = apply(paint)
+
+    override fun updateMeasureState(paint: TextPaint) = apply(paint)
+
+    private fun apply(paint: TextPaint) {
+        paint.typeface = Typeface.MONOSPACE
+    }
+}
+
+private class LiveStrikeSpan : CharacterStyle(), MarkdownLiveSpan {
+    override fun updateDrawState(paint: TextPaint) {
+        paint.isStrikeThruText = true
+    }
+}
+
+private class LiveLinkSpan : CharacterStyle(), MarkdownLiveSpan {
+    override fun updateDrawState(paint: TextPaint) {
+        paint.color = paint.linkColor
+        paint.isUnderlineText = true
+    }
+}
+
+/** The quote stripe of the rendered preview: inset from the edge and close to the text. */
+private class LiveQuoteSpan : LeadingMarginSpan, MarkdownLiveSpan {
+    override fun getLeadingMargin(first: Boolean) = QUOTE_INSET + QUOTE_STRIPE + QUOTE_GAP
+
+    override fun drawLeadingMargin(
+        canvas: Canvas,
+        paint: Paint,
+        x: Int,
+        dir: Int,
+        top: Int,
+        baseline: Int,
+        bottom: Int,
+        text: CharSequence?,
+        start: Int,
+        end: Int,
+        first: Boolean,
+        layout: Layout?,
+    ) {
+        val style = paint.style
+        val color = paint.color
+        paint.style = Paint.Style.FILL
+        paint.color = QUOTE_COLOR
+        val left = x + dir * QUOTE_INSET
+        canvas.drawRect(
+            minOf(left, left + dir * QUOTE_STRIPE).toFloat(),
+            top.toFloat(),
+            maxOf(left, left + dir * QUOTE_STRIPE).toFloat(),
+            bottom.toFloat(),
+            paint,
+        )
+        paint.style = style
+        paint.color = color
+    }
+}
+
+private const val QUOTE_COLOR = 0x80888888.toInt()
+private val QUOTE_INSET = 6.dp
+private val QUOTE_STRIPE = 3.dp
+private val QUOTE_GAP = 6.dp
+
+private fun headingSize(level: Int) =
+    when (level) {
+        1 -> 1.85f
+        2 -> 1.35f
+        3 -> 1.2f
+        4 -> 1.1f
+        5 -> 1.05f
+        else -> 1f
+    }
+
+/**
+ * Replaces the live preview spans of [text]. Syntax on the lines from [revealStart] to [revealEnd],
+ * usually those with the cursor, stays visible so it can be edited.
+ */
+fun applyMarkdownLiveStyle(
+    text: Editable,
+    ranges: List<LiveRange>,
+    revealStart: Int,
+    revealEnd: Int,
+) {
+    text.getSpans(0, text.length, MarkdownLiveSpan::class.java).forEach { text.removeSpan(it) }
+    val source = text.toString()
+    val from = source.lastIndexOf('\n', (revealStart - 1).coerceAtLeast(-1)).let { it + 1 }
+    val to =
+        source.indexOf('\n', revealEnd.coerceIn(0, source.length)).let {
+            if (it < 0) source.length else it
+        }
+    ranges.forEach { range ->
+        if (range.end > text.length) return@forEach
+        if (range.replacesSource && range.start <= to && range.end >= from) return@forEach
+        val span: Any =
+            when (range.kind) {
+                LiveKind.HIDE -> LiveHideSpan()
+                LiveKind.HEADING -> LiveTypefaceSpan(Typeface.BOLD, headingSize(range.level))
+                LiveKind.BOLD -> LiveTypefaceSpan(Typeface.BOLD)
+                LiveKind.ITALIC -> LiveTypefaceSpan(Typeface.ITALIC)
+                LiveKind.STRIKE -> LiveStrikeSpan()
+                LiveKind.CODE -> LiveMonospaceSpan()
+                LiveKind.LINK -> LiveLinkSpan()
+                LiveKind.QUOTE -> LiveQuoteSpan()
+                LiveKind.BULLET -> LiveSymbolSpan("•")
+                LiveKind.TASK_OPEN -> LiveSymbolSpan("☐ ")
+                LiveKind.TASK_DONE -> LiveSymbolSpan("☑ ")
+            }
+        text.setSpan(span, range.start, range.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
+}
+
+/** Removes the live preview, for showing the plain Markdown source. */
+fun removeMarkdownLiveStyle(text: Editable) {
+    text.getSpans(0, text.length, MarkdownLiveSpan::class.java).forEach { text.removeSpan(it) }
+}

@@ -14,10 +14,14 @@ class AddNoteBottomSheet(actionHandler: NoteActionHandler, @ColorInt color: Int?
         fun createActions(actionHandler: NoteActionHandler) =
             AddBottomSheet.createActions(actionHandler) +
                 listOf(
+                    Action(R.string.insert_image_inline, R.drawable.add_images) { _ ->
+                        actionHandler.insertImagesInline()
+                        true
+                    },
                     Action(R.string.link_note, R.drawable.notebook) { _ ->
                         actionHandler.addNoteLink()
                         true
-                    }
+                    },
                 )
     }
 }

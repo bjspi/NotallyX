@@ -57,6 +57,7 @@ class NoteActionHandler(
 ) {
     lateinit var recordAudioActivityResultLauncher: ActivityResultLauncher<Intent>
     lateinit var addImagesActivityResultLauncher: ActivityResultLauncher<Intent>
+    lateinit var insertImagesActivityResultLauncher: ActivityResultLauncher<Intent>
     lateinit var viewImagesActivityResultLauncher: ActivityResultLauncher<Intent>
     lateinit var selectLabelsActivityResultLauncher: ActivityResultLauncher<Intent>
     lateinit var playAudioActivityResultLauncher: ActivityResultLauncher<Intent>
@@ -91,6 +92,26 @@ class NoteActionHandler(
                     }
                 }
             }
+        insertImagesActivityResultLauncher =
+            activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+                result ->
+                if (result.resultCode == AppCompatActivity.RESULT_OK) {
+                    val data = result.data
+                    val clipData = data?.clipData
+                    val uris =
+                        when {
+                            clipData != null ->
+                                Array(clipData.itemCount) { index -> clipData.getItemAt(index).uri }
+                            data?.data != null -> arrayOf(data.data!!)
+                            else -> null
+                        }
+                    if (uris != null) {
+                        notallyModel.addImages(uris, inline = true) { images ->
+                            activity.insertInlineImages(images)
+                        }
+                    }
+                }
+            }
         viewImagesActivityResultLauncher =
             activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
                 result ->
@@ -105,6 +126,7 @@ class NoteActionHandler(
                         }
                     if (!list.isNullOrEmpty()) {
                         notallyModel.deleteImages(list)
+                        activity.onImagesDeleted(list)
                     }
                 }
             }
@@ -446,6 +468,22 @@ class NoteActionHandler(
                     }
                     .wrapWithChooser(activity)
             addImagesActivityResultLauncher.launch(intent)
+        } else activity.showToast(R.string.insert_an_sd_card_images)
+    }
+
+    /** Picks images and shows them inside the text at the cursor. */
+    fun insertImagesInline() {
+        if (notallyModel.imageRoot != null) {
+            val intent =
+                Intent(Intent.ACTION_GET_CONTENT)
+                    .apply {
+                        type = "image/*"
+                        putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                    }
+                    .wrapWithChooser(activity)
+            insertImagesActivityResultLauncher.launch(intent)
         } else activity.showToast(R.string.insert_an_sd_card_images)
     }
 

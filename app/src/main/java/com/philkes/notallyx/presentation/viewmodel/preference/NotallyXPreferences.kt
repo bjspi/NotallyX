@@ -49,6 +49,14 @@ class NotallyXPreferences private constructor(private val context: ContextWrappe
     val newNotesUseMarkdown =
         BooleanPreference("widgetMarkdown", preferences, true, R.string.new_notes_use_markdown)
     val linedNotes = BooleanPreference("linedNotes", preferences, false, R.string.lined_notes)
+    /** Whether Markdown is edited in its rendered look, with the syntax only on the cursor line. */
+    val markdownLiveEditing =
+        BooleanPreference(
+            "markdownLiveEditing",
+            preferences,
+            true,
+            R.string.markdown_live_editing,
+        )
 
     // Notes in the legacy opt-in set already used two levels, now the default for every note.
     fun getMarkdownTocDepth(noteId: Long): Int =
@@ -437,6 +445,7 @@ class NotallyXPreferences private constructor(private val context: ContextWrappe
                 textSizeOverview,
                 newNotesUseMarkdown,
                 linedNotes,
+                markdownLiveEditing,
                 markdownBlankLineHeight,
                 dateFormatOverview,
                 timeFormatOverview,

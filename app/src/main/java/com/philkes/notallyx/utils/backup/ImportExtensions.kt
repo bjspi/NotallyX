@@ -528,6 +528,7 @@ suspend fun Context.importFile(
     fileType: FileType,
     errorWhileRenaming: Int = R.string.error_while_renaming_file,
     proposedMimeType: String? = null,
+    namePrefix: String = "",
 ): Pair<FileAttachment?, FileError?> {
     return withContext(Dispatchers.IO) {
         val document =
@@ -563,7 +564,7 @@ suspend fun Context.importFile(
                     if (mimeType != null) {
                         val extension = mimeType.mimeTypeToFileExtension()
                         if (extension != null) {
-                            val name = "${UUID.randomUUID()}.$extension"
+                            val name = "$namePrefix${UUID.randomUUID()}.$extension"
                             if (temp.rename(name)) {
                                 return@withContext Pair(
                                     FileAttachment(name, originalName ?: name, mimeType),

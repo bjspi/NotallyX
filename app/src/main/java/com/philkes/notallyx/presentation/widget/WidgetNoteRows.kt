@@ -3,6 +3,8 @@ package com.philkes.notallyx.presentation.widget
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.URLSpan
+import com.philkes.notallyx.presentation.view.note.InlineImage
+import com.philkes.notallyx.presentation.view.note.InlineImages
 import com.philkes.notallyx.presentation.view.note.MarkdownTocEntry
 import com.philkes.notallyx.presentation.view.note.markdownChapters
 import com.philkes.notallyx.presentation.view.note.markdownHeadings
@@ -32,6 +34,9 @@ sealed interface WidgetNoteRow {
         val collapsed: Boolean? = null,
         val entry: MarkdownTocEntry? = null,
     ) : WidgetNoteRow
+
+    /** A line holding nothing but an image, [start] as in [Text]. */
+    data class Image(val image: InlineImage, val start: Int) : WidgetNoteRow
 }
 
 /**
@@ -66,14 +71,11 @@ fun widgetNoteRows(
             val end = rendered.indexOf('\n', start)
             val current = chapters[start]
             val collapsed = current?.let { start in folded.orEmpty() }
+            val lineEnd = if (end < 0) rendered.length else end
+            val image = InlineImages.lineImage(rendered, start, lineEnd)
             add(
-                textRow(
-                    rendered,
-                    start,
-                    if (end < 0) rendered.length else end,
-                    collapsed,
-                    numbered[start],
-                )
+                if (image != null) WidgetNoteRow.Image(image, start)
+                else textRow(rendered, start, lineEnd, collapsed, numbered[start])
             )
             if (end < 0) break
             start =

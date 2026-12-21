@@ -65,8 +65,17 @@ private const val CODE_BACKGROUND_COLOR = 0x33888888
 private val TASK_MARKER = Regex("""^\[([ xX])]\s+""")
 private const val BLANK_LINE_TAG = "notallyblank"
 private const val HEADING_TAG = "notallyheading"
+private const val SOURCE_TAG = "notallysource"
 // Neutral half-transparent grey that reads as a subtle accent on light and dark backgrounds
 private const val QUOTE_STRIPE_COLOR = 0x80888888.toInt()
+
+/**
+ * Marks where a block of the Markdown source starts in the rendered note, so that a position in the
+ * rendering maps to the right place in the source, see [markdownSourceOffset].
+ *
+ * @param line zero-based line of the source the block starts at
+ */
+class MarkdownSourceSpan(val line: Int)
 
 /** Marks the text of a Markdown heading in the rendered note, used for its table of contents. */
 class MarkdownHeadingSpan(val level: Int)
@@ -143,6 +152,18 @@ internal fun renderMarkdown(body: String, blankLineScale: Float = 1f): CharSeque
     val rendered =
         HtmlCompat.fromHtml(html, HtmlCompat.FROM_HTML_MODE_COMPACT, null) { opening, tag, text, _
             ->
+            if (tag.startsWith(SOURCE_TAG)) {
+                val line = tag.removePrefix(SOURCE_TAG).toIntOrNull()
+                if (opening && line != null) {
+                    text.setSpan(
+                        MarkdownSourceSpan(line),
+                        text.length,
+                        text.length,
+                        Spanned.SPAN_MARK_MARK,
+                    )
+                }
+                return@fromHtml
+            }
             when (tag) {
                 BLANK_LINE_TAG -> {
                     if (!opening && blankLineScale > 0f) {
@@ -231,6 +252,115 @@ internal fun renderMarkdown(body: String, blankLineScale: Float = 1f): CharSeque
     return SpannableStringBuilder(rendered).apply { linkBareUrls(codeRanges) }.trimEnd('\n')
 }
 
+/** A block of the note: its range in the rendering and in the Markdown source. */
+private data class MarkdownBlock(
+    val renderedStart: Int,
+    val renderedEnd: Int,
+    val sourceStart: Int,
+    val sourceEnd: Int,
+)
+
+private fun markdownBlocks(rendered: CharSequence, source: String): List<MarkdownBlock> {
+    val lineStarts = buildList {
+        add(0)
+        source.forEachIndexed { index, char -> if (char == '\n') add(index + 1) }
+    }
+    val marks =
+        (rendered as? Spanned)
+            ?.let { text ->
+                text.getSpans(0, text.length, MarkdownSourceSpan::class.java).map {
+                    text.getSpanStart(it) to lineStarts.getOrElse(it.line) { source.length }
+                }
+            }
+            .orEmpty()
+            .sortedBy { it.first }
+    if (marks.isEmpty()) return listOf(MarkdownBlock(0, rendered.length, 0, source.length))
+    return buildList {
+        if (marks.first().first > 0)
+            add(MarkdownBlock(0, marks.first().first, 0, marks.first().second))
+        marks.forEachIndexed { index, (renderedStart, sourceStart) ->
+            val next = marks.getOrNull(index + 1)
+            val sourceEnd = next?.second?.takeIf { it >= sourceStart } ?: source.length
+            add(
+                MarkdownBlock(renderedStart, next?.first ?: rendered.length, sourceStart, sourceEnd)
+            )
+        }
+    }
+}
+
+private val WORD_SEPARATORS = charArrayOf(' ', '\n', '\u00A0', '\t')
+
+/**
+ * The position in [to] that matches [offset] in [from], both covering the same block. Finds the
+ * word at [offset] near its proportional position, so Markdown syntax does not shift it.
+ */
+private fun matchInBlock(
+    from: CharSequence,
+    fromStart: Int,
+    fromEnd: Int,
+    to: CharSequence,
+    toStart: Int,
+    toEnd: Int,
+    offset: Int,
+): Int {
+    val fromLength = (fromEnd - fromStart).coerceAtLeast(1)
+    val estimate =
+        (toStart + (offset - fromStart).toLong() * (toEnd - toStart) / fromLength)
+            .toInt()
+            .coerceIn(toStart, toEnd)
+    val text = from.toString()
+    val wordStart =
+        (text.lastIndexOfAny(WORD_SEPARATORS, (offset - 1).coerceAtLeast(0)) + 1).let {
+            if (offset == 0) 0 else it
+        }
+    val wordEnd = text.indexOfAny(WORD_SEPARATORS, offset).let { if (it < 0) text.length else it }
+    val word = text.substring(wordStart.coerceAtMost(wordEnd), wordEnd)
+    if (word.isBlank()) return estimate
+    val target = to.subSequence(toStart, toEnd).toString()
+    val match =
+        generateSequence(target.indexOf(word).takeIf { it >= 0 }) { previous ->
+                target.indexOf(word, previous + 1).takeIf { it >= 0 }
+            }
+            .minByOrNull { kotlin.math.abs(toStart + it - estimate) } ?: return estimate
+    return toStart + match + (offset - wordStart).coerceIn(0, word.length)
+}
+
+/** Maps [offset] in a note rendered by [renderMarkdown] to the matching position in [source]. */
+fun markdownSourceOffset(rendered: CharSequence, source: String, offset: Int): Int {
+    if (source.isEmpty()) return 0
+    val position = offset.coerceIn(0, rendered.length)
+    val block =
+        markdownBlocks(rendered, source).lastOrNull { it.renderedStart <= position } ?: return 0
+    return matchInBlock(
+            rendered,
+            block.renderedStart,
+            block.renderedEnd,
+            source,
+            block.sourceStart,
+            block.sourceEnd,
+            position,
+        )
+        .coerceIn(0, source.length)
+}
+
+/** The inverse of [markdownSourceOffset]: maps [sourceOffset] to the rendered note. */
+fun markdownRenderedOffset(rendered: CharSequence, source: String, sourceOffset: Int): Int {
+    if (rendered.isEmpty()) return 0
+    val position = sourceOffset.coerceIn(0, source.length)
+    val block =
+        markdownBlocks(rendered, source).lastOrNull { it.sourceStart <= position } ?: return 0
+    return matchInBlock(
+            source,
+            block.sourceStart,
+            block.sourceEnd,
+            rendered,
+            block.renderedStart,
+            block.renderedEnd,
+            position,
+        )
+        .coerceIn(0, rendered.length)
+}
+
 /** Links URLs written as plain text, as in GitHub Markdown, except inside code. */
 private fun SpannableStringBuilder.linkBareUrls(codeRanges: List<IntRange>) {
     findBareUrls().forEach { url ->
@@ -271,6 +401,7 @@ private class MarkdownHtmlRenderer(context: HtmlNodeRendererContext) :
                         writer.raw("<$BLANK_LINE_TAG></$BLANK_LINE_TAG>")
                     }
                 }
+                if (firstLine != null) writer.raw("<$SOURCE_TAG$firstLine></$SOURCE_TAG$firstLine>")
                 context.render(block)
                 previousLine = spans.lastOrNull()?.lineIndex ?: previousLine
             }
@@ -297,7 +428,11 @@ private class MarkdownHtmlRenderer(context: HtmlNodeRendererContext) :
         writer.tag("/div")
     }
 
-    override fun visit(image: Image) = visitChildren(image)
+    // Keep inline image markers as text, InlineImages.render shows them as images afterwards
+    override fun visit(image: Image) {
+        val marker = InlineImages.markerOfDestination(image.destination)
+        if (marker != null) writer.text(marker) else visitChildren(image)
+    }
 
     // The marker sits inside the heading: before the block element the HTML parser would nest it
     // around all following text
@@ -360,11 +495,14 @@ private class MarkdownHtmlRenderer(context: HtmlNodeRendererContext) :
     }
 }
 
-/** Marks a quote with a thin muted stripe and italic text; both spans also render in widgets. */
+/** Marks a quote with a thin muted stripe and italic text; all spans also render in widgets. */
 private fun Editable.setQuoteSpans(start: Int, end: Int) {
+    // Insets the stripe from the edge so it sits close to the text. Set first: Android draws
+    // leading margins in span order, each after the previous ones.
+    setSpan(LeadingMarginSpan.Standard(6.dp), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     val stripe =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            QuoteSpan(QUOTE_STRIPE_COLOR, 3.dp, 12.dp)
+            QuoteSpan(QUOTE_STRIPE_COLOR, 3.dp, 6.dp)
         } else QuoteSpan(QUOTE_STRIPE_COLOR)
     setSpan(stripe, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     setSpan(StyleSpan(Typeface.ITALIC), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
