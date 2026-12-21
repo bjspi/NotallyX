@@ -5,6 +5,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
+import android.text.Spannable
 import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -207,8 +208,49 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                         binding.ScrollView.post { keepLineAt(this, cursor, anchorY) }
                     }
                 }
+                keepCursorAboveKeyboard(this)
             }
         }
+    }
+
+    /**
+     * The keyboard opens after the cursor line was placed and shrinks the visible area, which can
+     * hide that line behind it. While it opens, scroll so the line stays above the keyboard.
+     */
+    private fun keepCursorAboveKeyboard(view: TextView) {
+        val scroll = binding.ScrollView
+        val listener =
+            View.OnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+                if (bottom - top < oldBottom - oldTop) {
+                    scroll.post { revealCursorLine(view) }
+                }
+            }
+        scroll.addOnLayoutChangeListener(listener)
+        scroll.postDelayed({ scroll.removeOnLayoutChangeListener(listener) }, KEYBOARD_SETTLE_MS)
+    }
+
+    /** Scrolls the least needed so the cursor line of [view] is fully visible, with a margin. */
+    private fun revealCursorLine(view: TextView) {
+        val layout = view.layout ?: return
+        val offset = view.selectionEnd.coerceIn(0, layout.text.length)
+        val line = layout.getLineForOffset(offset)
+        val top = lineViewportY(view, offset) ?: return
+        val height = layout.getLineBottom(line) - layout.getLineTop(line)
+        // The bottom bar overlaps the end of the scroll view
+        val scrollLocation = IntArray(2).also { binding.ScrollView.getLocationOnScreen(it) }
+        val barLocation = IntArray(2).also { binding.BottomAppBarLayout.getLocationOnScreen(it) }
+        val visible =
+            if (binding.BottomAppBarLayout.isShown) {
+                minOf(binding.ScrollView.height, barLocation[1] - scrollLocation[1])
+            } else binding.ScrollView.height
+        val margin = height * 2
+        val scrollBy =
+            when {
+                top + height + margin > visible -> top + height + margin - visible
+                top < 0 -> top
+                else -> return
+            }
+        binding.ScrollView.scrollBy(0, scrollBy)
     }
 
     /** Distance of [view] from the top of the scrolled content. */
@@ -1035,17 +1077,31 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
 
         override fun onScale(detector: ScaleGestureDetector): Boolean {
             val image = image ?: return false
+            val span = span ?: return false
             scale *= detector.scaleFactor
-            val factor = widthPercent(image) / image.widthPercent.toFloat()
-            span
-                ?.drawable
-                ?.setBounds(
-                    0,
-                    0,
-                    (startWidth * factor).toInt(),
-                    (startHeight * factor).toInt(),
+            // Follows the fingers smoothly, the stored width snaps to steps once they lift
+            val percent =
+                (image.widthPercent * scale).coerceIn(
+                    InlineImages.MIN_WIDTH_PERCENT.toFloat(),
+                    100f,
                 )
-            view.invalidate()
+            val factor = percent / image.widthPercent
+            span.drawable.setBounds(
+                0,
+                0,
+                (startWidth * factor).toInt(),
+                (startHeight * factor).toInt(),
+            )
+            // Setting the span again makes the text lay out its line anew with the new size
+            (view.text as? Spannable)?.let { text ->
+                val start = text.getSpanStart(span)
+                val end = text.getSpanEnd(span)
+                if (start >= 0) {
+                    val flags = text.getSpanFlags(span)
+                    text.removeSpan(span)
+                    text.setSpan(span, start, end, flags)
+                }
+            }
             return true
         }
 
@@ -1507,6 +1563,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         private const val EXTRA_SELECTION_START = "notallyx.intent.extra.EXTRA_SELECTION_START"
         private const val EXTRA_EDITING_MARKDOWN = "notallyx.intent.extra.EXTRA_EDITING_MARKDOWN"
         private const val CROP_PREVIEW_WIDTH = 1080
+        private const val KEYBOARD_SETTLE_MS = 1500L
         private const val EXTRA_SELECTION_END = "notallyx.intent.extra.EXTRA_SELECTION_END"
     }
 }
