@@ -14,13 +14,18 @@ import com.github.takahirom.roborazzi.RoborazziRule
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.philkes.notallyx.R
 import com.philkes.notallyx.data.imports.google.GoogleKeepImporterTest.Companion.createBaseNote
+import com.philkes.notallyx.data.model.Converters
 import com.philkes.notallyx.data.model.ListItem
 import com.philkes.notallyx.data.model.Type
+import com.philkes.notallyx.data.model.mergeListItems
+import com.philkes.notallyx.presentation.viewmodel.edit.NoteModel
 import com.philkes.notallyx.presentation.viewmodel.preference.ListItemSort
 import com.philkes.notallyx.test.app
 import com.philkes.notallyx.test.database
+import com.philkes.notallyx.test.preferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -48,6 +53,99 @@ class WidgetListEditsTest {
             item("Call bank", order = 2),
             item("Pay rent", order = 3, checked = true),
         )
+
+    @Test
+    fun staleCheckCannotToggleADifferentRowEvenWithTheSameText() =
+        runBlocking(Dispatchers.IO) {
+            val dao = database.getBaseNoteDao()
+            val legacy = """[{"body":"First","checked":true},{"body":"Tea"},{"body":"Tea"}]"""
+            val items = Converters.jsonToItems(legacy)
+            val id = dao.insert(createBaseNote(type = Type.LIST, items = items))
+            try {
+                val tap =
+                    WidgetProvider.getWidgetCheckedChangeIntent(
+                        id,
+                        1,
+                        Converters.jsonToItems(legacy)[1],
+                    )
+                assertTrue(
+                    app.editWidgetList(id) { WidgetListEdits.deleteCheckedItem(it, 0, "First") }
+                )
+                assertFalse(WidgetProvider().applyCheckChange(app, tap))
+                val remaining = dao.get(id)!!.items
+                assertTrue(remaining.none { it.checked })
+                val fresh = WidgetProvider.getWidgetCheckedChangeIntent(id, 0, remaining.first())
+                assertTrue(WidgetProvider().applyCheckChange(app, fresh))
+                assertEquals(listOf(true, false), dao.get(id)!!.items.map { it.checked })
+                assertFalse(WidgetProvider().applyCheckChange(app, fresh))
+            } finally {
+                dao.delete(id)
+            }
+        }
+
+    @Test
+    fun checksParentsAndChildrenTogetherWithoutMutatingTheOriginal() {
+        val checked = WidgetListEdits.setChecked(todo, 1, todo[1].stableId, true)!!
+        assertTrue(checked[0].checked && checked[1].checked)
+        assertFalse(todo[0].checked || todo[1].checked)
+        val open = WidgetListEdits.setChecked(checked, 0, checked[0].stableId, false)!!
+        assertFalse(open[0].checked || open[1].checked)
+        assertNull(WidgetListEdits.setChecked(open, 99, "missing", true))
+    }
+
+    @Test
+    fun conflictingRenameAndDeletionKeepChildrenWithTheRightParent() {
+        val original = todo.take(2)
+        val local = listOf(original.first().copy(body = "Local"), original.last())
+        val remote = listOf(original.first().copy(body = "Remote"), original.last())
+        val result = mergeListItems(original, local, remote)
+        assertEquals(listOf("Local", "Eggs", "Remote"), result.map { it.body })
+        assertEquals(listOf(false, true, false), result.map { it.isChild })
+        val child = original.last().copy(body = "Changed child")
+        val surviving =
+            mergeListItems(original, listOf(original.first(), child), emptyList()).single()
+        assertEquals(child.body, surviving.body)
+        assertFalse(surviving.isChild)
+    }
+
+    @Test
+    fun savesEditorAndWidgetChangesAcrossRepeatedSaves() = runBlocking {
+        val dao = database.getBaseNoteDao()
+        val id = dao.insert(createBaseNote(type = Type.LIST, items = todo))
+        try {
+            val editor = NoteModel(app, preferences)
+            editor.type = Type.LIST
+            editor.setState(id)
+            withContext(Dispatchers.IO) {
+                assertTrue(
+                    app.editWidgetList(id) { WidgetListEdits.deleteCheckedItem(it, 3, "Pay rent") }
+                )
+                assertTrue(
+                    app.editWidgetList(id) {
+                        WidgetListEdits.editItem(it, 2, "Call bank", "Call home")
+                    }
+                )
+                assertTrue(
+                    app.editWidgetList(id) { WidgetListEdits.addItems(it, listOf("Bread"), false) }
+                )
+                assertTrue(
+                    app.editWidgetList(id) {
+                        WidgetListEdits.setChecked(it, 0, it.first().stableId, true)
+                    }
+                )
+            }
+            editor.refreshOriginalNote()
+            for (name in listOf("Oat milk", "Soy milk")) {
+                editor.items.first().body = name
+                editor.saveNote(false)
+                val saved = dao.get(id)!!.items
+                assertEquals(listOf(name, "Eggs", "Call home", "Bread"), saved.map { it.body })
+                assertTrue(saved[0].checked && saved[1].checked)
+            }
+        } finally {
+            dao.delete(id)
+        }
+    }
 
     @Test
     fun newItemsGoBelowTheUncheckedOnesOrToTheEnd() {

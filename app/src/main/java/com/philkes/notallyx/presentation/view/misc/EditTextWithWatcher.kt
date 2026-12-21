@@ -19,6 +19,19 @@ open class EditTextWithWatcher(context: Context, attrs: AttributeSet) :
     private var isEditableMode = true
 
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+        // A cursor estimated from a preview tap can fall between the UTF-16 halves of an emoji.
+        // Move it before the keyboard inserts anything, including a line break.
+        if (selStart == selEnd && selStart > 0) {
+            val content = super.getText()
+            if (
+                content != null &&
+                    selStart < content.length &&
+                    Character.isSurrogatePair(content[selStart - 1], content[selStart])
+            ) {
+                setSelection(selStart + 1)
+                return
+            }
+        }
         super.onSelectionChanged(selStart, selEnd)
         onSelectionChange?.invoke(selStart, selEnd)
     }

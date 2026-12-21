@@ -11,6 +11,7 @@ import androidx.security.crypto.MasterKey
 import com.philkes.notallyx.R
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.Type
+import com.philkes.notallyx.presentation.view.note.MAX_TOC_DEPTH
 import com.philkes.notallyx.presentation.viewmodel.preference.Constants.PASSWORD_EMPTY
 import com.philkes.notallyx.utils.backup.importPreferences
 import com.philkes.notallyx.utils.getExternalBackupsDirectory
@@ -46,10 +47,58 @@ class NotallyXPreferences private constructor(private val context: ContextWrappe
     val textSizeOverview =
         FloatPreference("textSizeOverview", preferences, 16f, 12f, 32f, R.string.text_size_overview)
     val newNotesUseMarkdown =
-        BooleanPreference("widgetMarkdown", preferences, false, R.string.new_notes_use_markdown)
+        BooleanPreference("widgetMarkdown", preferences, true, R.string.new_notes_use_markdown)
     val linedNotes = BooleanPreference("linedNotes", preferences, false, R.string.lined_notes)
-    /** IDs of Markdown notes that show a table of contents above their text. */
-    val markdownTocNotes = StringSetPreference("markdownTableOfContentsNotes", preferences, setOf())
+
+    // Notes in the legacy opt-in set already used two levels, now the default for every note.
+    fun getMarkdownTocDepth(noteId: Long): Int =
+        preferences.getInt("markdownTocDepth:$noteId", DEFAULT_TOC_DEPTH).coerceIn(0, MAX_TOC_DEPTH)
+
+    fun setMarkdownTocDepth(noteId: Long, depth: Int) {
+        require(depth in 0..MAX_TOC_DEPTH)
+        preferences.edit { putInt("markdownTocDepth:$noteId", depth) }
+    }
+
+    fun chaptersEnabled(id: Long) = preferences.getBoolean("markdownChapters:$id", true)
+
+    fun floatingTocEnabled(id: Long) = preferences.getBoolean("markdownFloatingToc:$id", true)
+
+    fun resetMarkdownNavigation(ids: List<Long>) {
+        preferences.edit(commit = true) {
+            ids.forEach { id ->
+                remove("markdownTocDepth:$id")
+                remove("markdownChapters:$id")
+                remove("markdownFloatingToc:$id")
+            }
+        }
+    }
+
+    fun setChapterOptions(id: Long, folding: Boolean, floating: Boolean) {
+        preferences.edit {
+            putBoolean("markdownChapters:$id", folding)
+            putBoolean("markdownFloatingToc:$id", floating)
+            if (!folding) remove("markdownFolded:$id")
+        }
+    }
+
+    /** Offsets only apply to the revision they were recorded on. Never store note text here. */
+    fun foldedChapters(id: Long, revision: Int): Set<Int> {
+        if (!chaptersEnabled(id) || preferences.getInt("markdownRevision:$id", 0) != revision)
+            return emptySet()
+        return preferences.getStringSet("markdownFolded:$id", null).orEmpty().mapNotNullTo(
+            mutableSetOf()
+        ) {
+            it.toIntOrNull()
+        }
+    }
+
+    fun setFoldedChapters(id: Long, revision: Int, folded: Set<Int>) {
+        preferences.edit {
+            putInt("markdownRevision:$id", revision)
+            putStringSet("markdownFolded:$id", folded.mapTo(mutableSetOf()) { it.toString() })
+        }
+    }
+
     /** Height of blank lines in rendered Markdown, in percent of a regular text line. */
     val markdownBlankLineHeight =
         IntPreference(
@@ -388,7 +437,6 @@ class NotallyXPreferences private constructor(private val context: ContextWrappe
                 textSizeOverview,
                 newNotesUseMarkdown,
                 linedNotes,
-                markdownTocNotes,
                 markdownBlankLineHeight,
                 dateFormatOverview,
                 timeFormatOverview,
@@ -425,6 +473,7 @@ class NotallyXPreferences private constructor(private val context: ContextWrappe
 
     companion object {
         private const val TAG = "NotallyXPreferences"
+        const val DEFAULT_TOC_DEPTH = 2
         const val EMPTY_PATH = "emptyPath"
         const val START_VIEW_DEFAULT = ""
         const val START_VIEW_UNLABELED = "com.philkes.notallyx.startview.UNLABELED"

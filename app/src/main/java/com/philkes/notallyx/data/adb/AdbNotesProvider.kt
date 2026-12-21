@@ -6,12 +6,15 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.os.Binder
+import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import androidx.room.withTransaction
 import com.philkes.notallyx.NotallyXApplication
 import com.philkes.notallyx.data.NotallyDatabase
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.Converters
+import com.philkes.notallyx.data.model.NoteFormat
+import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.data.model.toMarkdown
 import com.philkes.notallyx.presentation.viewmodel.preference.NotallyXPreferences
 import com.philkes.notallyx.presentation.widget.WidgetProvider
@@ -29,6 +32,32 @@ import kotlinx.coroutines.runBlocking
 class AdbNotesProvider : ContentProvider() {
 
     override fun onCreate() = true
+
+    override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
+        val app = requireAccess()
+        require(method == "markdownNavigation" && (arg == null || arg == "defaults"))
+        return runBlocking(Dispatchers.IO) {
+            val prefs = NotallyXPreferences.getInstance(app)
+            val ids =
+                getDatabase(app)
+                    .getBaseNoteDao()
+                    .getNoteIndex()
+                    .filter { it.type == Type.NOTE && it.format == NoteFormat.MARKDOWN }
+                    .map { it.id }
+            if (arg == "defaults") {
+                prefs.resetMarkdownNavigation(ids)
+                prefs.newNotesUseMarkdown.save(true)
+                WidgetProvider.sendBroadcast(app, ids.toLongArray())
+            }
+            Bundle().apply {
+                putBoolean("newNotesUseMarkdown", prefs.newNotesUseMarkdown.value)
+                putInt("markdownNotes", ids.size)
+                putInt("twoLevels", ids.count { prefs.getMarkdownTocDepth(it) == 2 })
+                putInt("folding", ids.count { prefs.chaptersEnabled(it) })
+                putInt("floating", ids.count { prefs.floatingTocEnabled(it) })
+            }
+        }
+    }
 
     override fun query(
         uri: Uri,

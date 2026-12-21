@@ -57,6 +57,7 @@ abstract class NotesFragment : Fragment(), ItemListener {
     protected var notesAdapter: BaseNoteAdapter? = null
     private lateinit var openNoteActivityResultLauncher: ActivityResultLauncher<Intent>
     private var lastSelectedNotePosition = -1
+    private var openedNoteId: Long? = null
 
     internal var binding: FragmentNotesBinding? = null
 
@@ -107,6 +108,18 @@ abstract class NotesFragment : Fragment(), ItemListener {
     private fun setupActivityResultLaunchers() {
         openNoteActivityResultLauncher =
             registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+                // Changing the TOC depth only updates local preferences, so Room won't rebind the
+                // card.
+                openedNoteId?.let { id ->
+                    notesAdapter?.let { adapter ->
+                        val index =
+                            (0 until adapter.itemCount).firstOrNull {
+                                (adapter.getItem(it) as? BaseNote)?.id == id
+                            }
+                        if (index != null) adapter.notifyItemChanged(index)
+                    }
+                }
+                openedNoteId = null
                 if (result.resultCode == RESULT_OK) {
                     // If a note has been moved inside of EditActivity
                     // present snackbar to undo it
@@ -281,6 +294,7 @@ abstract class NotesFragment : Fragment(), ItemListener {
                             labelTagsHiddenInOverview.value,
                             compact || imagesHiddenInOverview.value,
                             notesSorting.value.sortedBy,
+                            ::getMarkdownTocDepth,
                             markdownBlankLineScale,
                             compact,
                         )
@@ -406,6 +420,7 @@ abstract class NotesFragment : Fragment(), ItemListener {
         if (isInSearch && model.keyword.isNotBlank()) {
             intent.putExtra(EditActivity.EXTRA_INITIAL_SEARCH_QUERY, model.keyword)
         }
+        openedNoteId = baseNote.id.takeIf { baseNote.type == Type.NOTE }
         openNoteActivityResultLauncher.launch(intent)
     }
 

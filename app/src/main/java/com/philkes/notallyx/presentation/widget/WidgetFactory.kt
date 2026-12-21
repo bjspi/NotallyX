@@ -5,6 +5,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Build
 import android.text.SpannableString
+import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.StyleSpan
 import android.util.TypedValue
@@ -21,6 +22,7 @@ import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.data.model.getNoteIdFromUrl
 import com.philkes.notallyx.data.model.getNoteTypeFromUrl
 import com.philkes.notallyx.data.model.isNoteUrl
+import com.philkes.notallyx.presentation.view.note.prefix
 import com.philkes.notallyx.presentation.view.note.renderedBody
 import com.philkes.notallyx.presentation.viewmodel.preference.NotallyXPreferences
 import com.philkes.notallyx.presentation.viewmodel.preference.displayBodySize
@@ -80,13 +82,17 @@ class WidgetFactory(
             baseNote
                 ?.takeIf { it.type == Type.NOTE && it.body.isNotEmpty() }
                 ?.let { note ->
-                    val showToc =
-                        note.format == NoteFormat.MARKDOWN &&
-                            note.id.toString() in preferences.markdownTocNotes.getFreshValue()
+                    val tocDepth =
+                        if (note.format == NoteFormat.MARKDOWN)
+                            preferences.getMarkdownTocDepth(note.id)
+                        else 0
                     widgetNoteRows(
                         note.renderedBody(preferences.markdownBlankLineScale),
-                        showToc,
+                        tocDepth,
                         section,
+                        if (note.format == NoteFormat.MARKDOWN && preferences.chaptersEnabled(id))
+                            preferences.foldedChapters(id, note.body.hashCode())
+                        else null,
                     )
                 } ?: emptyList()
     }
@@ -115,18 +121,54 @@ class WidgetFactory(
             setTextColor(R.id.Note, controlsColor)
 
             val row = noteRows.getOrNull(position)
+            val collapsed = (row as? WidgetNoteRow.Text)?.collapsed
+            setViewVisibility(R.id.ChapterArrow, if (collapsed == null) View.GONE else View.VISIBLE)
+            if (row is WidgetNoteRow.Text && collapsed != null) {
+                setTextViewText(
+                    R.id.ChapterArrow,
+                    app.getString(
+                        if (collapsed) R.string.chapter_closed else R.string.chapter_open
+                    ),
+                )
+                setTextColor(R.id.ChapterArrow, controlsColor)
+                setContentDescription(
+                    R.id.ChapterArrow,
+                    app.getString(
+                        if (collapsed) R.string.chapter_expand else R.string.chapter_collapse,
+                        row.text,
+                    ),
+                )
+                setOnClickFillInIntent(
+                    R.id.ChapterArrow,
+                    WidgetProvider.getChapterIntent(
+                        id,
+                        note.body.hashCode(),
+                        row.start,
+                        !collapsed,
+                    ),
+                )
+            }
             val next = noteRows.getOrNull(position + 1)
-            val openNote = getWidgetOpenNoteIntent(note.type, note.id)
             var indent = 0
             when (row) {
                 null -> setTextViewText(R.id.Note, "")
                 WidgetNoteRow.TocTitle -> {
                     setTextViewText(R.id.Note, bold(app.getString(R.string.table_of_contents)))
-                    setOnClickFillInIntent(R.id.LinearLayout, openNote)
+                    setOnClickFillInIntent(
+                        R.id.LinearLayout,
+                        getWidgetOpenNoteIntent(note.type, note.id),
+                    )
                 }
                 is WidgetNoteRow.TocEntry -> {
-                    setTextViewText(R.id.Note, "› ${row.heading.title}")
-                    if (row.indented) indent = 16.dp
+                    setTextViewText(
+                        R.id.Note,
+                        app.getString(
+                            R.string.table_of_contents_entry,
+                            row.entry.number,
+                            row.entry.heading.title,
+                        ),
+                    )
+                    indent = row.entry.indent * 16.dp
                     setOnClickFillInIntent(
                         R.id.LinearLayout,
                         getWidgetShowSectionIntent(note.id, row.section),
@@ -140,12 +182,15 @@ class WidgetFactory(
                     )
                 }
                 is WidgetNoteRow.Text -> {
-                    setTextViewText(R.id.Note, row.text)
+                    val text =
+                        row.entry?.let { SpannableStringBuilder(it.prefix(app)).append(row.text) }
+                            ?: row.text
+                    setTextViewText(R.id.Note, text)
                     val link = row.links.singleOrNull()
                     setOnClickFillInIntent(
                         R.id.LinearLayout,
                         when {
-                            link == null -> openNote
+                            link == null -> getWidgetOpenNoteIntent(note.type, note.id, row.start)
                             link.isNoteUrl() ->
                                 getWidgetOpenNoteIntent(
                                     link.getNoteTypeFromUrl(),
@@ -167,7 +212,7 @@ class WidgetFactory(
                     else -> 0
                 }
             setViewPadding(R.id.LinearLayout, 8.dp, if (position == 0) 4.dp else 0, 16.dp, 0)
-            setViewPadding(R.id.Note, indent, 0, 0, bottom)
+            setViewPadding(R.id.Note, indent, if (collapsed == null) 0 else 4.dp, 0, bottom)
         }
     }
 
@@ -195,9 +240,9 @@ class WidgetFactory(
                 R.id.CheckBoxText,
                 getWidgetEditItemIntent(list.id, index, item.body),
             )
+            val checkIntent = getWidgetCheckedChangeIntent(list.id, index, item)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 setCompoundButtonChecked(R.id.CheckBox, item.checked)
-                val checkIntent = getWidgetCheckedChangeIntent(list.id, index)
                 setOnCheckedChangeResponse(
                     R.id.CheckBox,
                     RemoteViews.RemoteResponse.fromFillInIntent(checkIntent),
@@ -212,7 +257,7 @@ class WidgetFactory(
                     R.id.CheckBox,
                     if (item.checked) R.drawable.checkbox_fill else R.drawable.checkbox_outline,
                 )
-                setOnClickFillInIntent(R.id.CheckBox, getWidgetCheckedChangeIntent(list.id, index))
+                setOnClickFillInIntent(R.id.CheckBox, checkIntent)
                 setImageViewColor(R.id.CheckBox, controlsColor)
             }
             setViewVisibility(R.id.DeleteItem, if (item.checked) View.VISIBLE else View.GONE)

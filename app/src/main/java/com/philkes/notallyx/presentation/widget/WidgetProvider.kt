@@ -18,8 +18,9 @@ import androidx.core.content.ContextCompat
 import com.philkes.notallyx.NotallyXApplication
 import com.philkes.notallyx.R
 import com.philkes.notallyx.data.NotallyDatabase
-import com.philkes.notallyx.data.dao.BaseNoteDao
 import com.philkes.notallyx.data.model.BaseNote
+import com.philkes.notallyx.data.model.ListItem
+import com.philkes.notallyx.data.model.NoteFormat
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.presentation.activity.ConfigureWidgetActivity
 import com.philkes.notallyx.presentation.activity.main.MainActivity
@@ -28,11 +29,15 @@ import com.philkes.notallyx.presentation.activity.note.EditListActivity
 import com.philkes.notallyx.presentation.activity.note.EditNoteActivity
 import com.philkes.notallyx.presentation.extractColor
 import com.philkes.notallyx.presentation.getContrastFontColor
-import com.philkes.notallyx.presentation.view.note.listitem.findChildrenPositions
-import com.philkes.notallyx.presentation.view.note.listitem.findParentPosition
+import com.philkes.notallyx.presentation.view.note.markdownChapters
+import com.philkes.notallyx.presentation.view.note.markdownHeadings
+import com.philkes.notallyx.presentation.view.note.renderedBody
+import com.philkes.notallyx.presentation.view.note.revealedAt
+import com.philkes.notallyx.presentation.view.note.tableOfContents
 import com.philkes.notallyx.presentation.viewmodel.preference.NotallyXPreferences
 import com.philkes.notallyx.presentation.viewmodel.preference.Theme
 import com.philkes.notallyx.presentation.viewmodel.preference.displayTitleSize
+import com.philkes.notallyx.presentation.viewmodel.preference.markdownBlankLineScale
 import com.philkes.notallyx.utils.audio.AudioRecordService
 import com.philkes.notallyx.utils.embedIntentExtras
 import com.philkes.notallyx.utils.getOpenNoteIntent
@@ -40,9 +45,7 @@ import com.philkes.notallyx.utils.isSystemInDarkMode
 import com.philkes.notallyx.utils.log
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -84,9 +87,74 @@ class WidgetProvider : AppWidgetProvider() {
             ACTION_SELECT_NOTE -> openActivity(context, intent, ConfigureWidgetActivity::class.java)
             ACTION_TOGGLE_NOTE_CHOICES,
             ACTION_PICK_WIDGET_NOTE -> handleNotePicker(context, intent)
-            ACTION_SHOW_SECTION -> showSection(context, intent)
+            ACTION_SHOW_SECTION,
+            ACTION_FOLD_CHAPTER -> navigateChapters(context, intent)
             ACTION_OPEN_LINK -> openLink(context, intent)
         }
+    }
+
+    private fun navigateChapters(context: Context, intent: Intent) {
+        val app = context.applicationContext as NotallyXApplication
+        val prefs = NotallyXPreferences.getInstance(app)
+        val id = intent.getLongExtra(EXTRA_SELECTED_BASE_NOTE, 0)
+        val toggle = intent.action == ACTION_FOLD_CHAPTER
+        val section = intent.getIntExtra(EXTRA_POSITION, -1)
+        if (!toggle && (section < 0 || !prefs.chaptersEnabled(id))) {
+            showSection(context, intent)
+            return
+        }
+        val pending = goAsync()
+        MainScope().launch {
+            try {
+                if (prefs.isLockEnabled && app.locked.value) return@launch
+                applyChapterChange(app, intent)
+                if (!toggle) showSection(context, intent) else sendBroadcast(app, longArrayOf(id))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                app.log(TAG, throwable = e)
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+
+    internal suspend fun applyChapterChange(app: NotallyXApplication, intent: Intent) {
+        val prefs = NotallyXPreferences.getInstance(app)
+        val id = intent.getLongExtra(EXTRA_SELECTED_BASE_NOTE, 0)
+        val position = intent.getIntExtra(EXTRA_POSITION, -1)
+        val toggle = intent.action == ACTION_FOLD_CHAPTER
+        val (revision, chapters, offset) =
+            withContext(Dispatchers.IO) {
+                val note =
+                    NotallyDatabase.getDatabase(app).value?.getBaseNoteDao()?.get(id)
+                        ?: return@withContext null
+                if (note.format != NoteFormat.MARKDOWN) return@withContext null
+                val revision = note.body.hashCode()
+                if (toggle && revision != intent.getIntExtra(EXTRA_REVISION, 0))
+                    return@withContext null
+                val text = note.renderedBody(prefs.markdownBlankLineScale)
+                val headings = text.markdownHeadings()
+                val offset =
+                    if (toggle) position
+                    else
+                        headings
+                            .tableOfContents(prefs.getMarkdownTocDepth(id))
+                            .getOrNull(position)
+                            ?.heading
+                            ?.start ?: return@withContext null
+                Triple(revision, text.markdownChapters(headings), offset)
+            } ?: return
+        if (!prefs.chaptersEnabled(id) || (prefs.isLockEnabled && app.locked.value)) return
+        val folded = prefs.foldedChapters(id, revision)
+        val next =
+            when {
+                !toggle -> chapters.revealedAt(offset, folded, includeHeading = true)
+                chapters.none { it.start == offset } -> return
+                intent.getBooleanExtra(EXTRA_COLLAPSE, false) -> folded + offset
+                else -> folded - offset
+            }
+        if (next != folded) prefs.setFoldedChapters(id, revision, next)
     }
 
     /** Shows a text note from a table of contents entry on, in every widget showing the note. */
@@ -167,42 +235,39 @@ class WidgetProvider : AppWidgetProvider() {
         }
     }
 
-    @OptIn(DelicateCoroutinesApi::class)
     private fun checkChanged(intent: Intent, context: Context) {
+        val app = context.applicationContext as NotallyXApplication
         val noteId = intent.getLongExtra(EXTRA_SELECTED_BASE_NOTE, 0)
-        val position = intent.getIntExtra(EXTRA_POSITION, 0)
-        var checked =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                intent.getBooleanExtra(RemoteViews.EXTRA_CHECKED, false)
-            } else null
-        val database = NotallyDatabase.getDatabase(context.applicationContext as Application).value
         val pendingResult = goAsync()
-        GlobalScope.launch {
-            withContext(Dispatchers.IO) {
-                try {
-                    val baseNoteDao = database?.getBaseNoteDao() ?: return@withContext
-                    val note = baseNoteDao.get(noteId)!!
-                    val item = note.items[position]
-                    if (checked == null) {
-                        checked = !item.checked
-                    }
-                    if (item.isChild) {
-                        changeChildChecked(note, position, checked!!, baseNoteDao, noteId)
-                    } else {
-                        val childrenPositions = note.items.findChildrenPositions(position)
-                        baseNoteDao.updateChecked(noteId, childrenPositions + position, checked!!)
-                    }
-                } finally {
-                    val app = context.applicationContext as NotallyXApplication
-                    val preferences = NotallyXPreferences.getInstance(app)
-                    updateWidgets(
-                        context,
-                        longArrayOf(noteId),
-                        locked = preferences.isLockEnabled && app.locked.value,
-                    )
-                    pendingResult.finish()
-                }
+        MainScope().launch {
+            var saved = false
+            try {
+                saved = withContext(Dispatchers.IO) { applyCheckChange(app, intent) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                app.log(TAG, throwable = e)
+            } finally {
+                // A stale row may already look checked in the launcher.
+                if (!saved) sendBroadcast(app, longArrayOf(noteId))
+                pendingResult.finish()
             }
+        }
+    }
+
+    internal suspend fun applyCheckChange(app: NotallyXApplication, intent: Intent): Boolean {
+        val noteId = intent.getLongExtra(EXTRA_SELECTED_BASE_NOTE, 0)
+        val position = intent.getIntExtra(EXTRA_POSITION, -1)
+        val expectedId = intent.getStringExtra(EXTRA_ITEM_ID) ?: return false
+        val checked =
+            if (
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    intent.hasExtra(RemoteViews.EXTRA_CHECKED)
+            ) {
+                intent.getBooleanExtra(RemoteViews.EXTRA_CHECKED, false)
+            } else intent.getBooleanExtra(EXTRA_TARGET_CHECKED, false)
+        return app.editWidgetList(noteId) { items ->
+            WidgetListEdits.setChecked(items, position, expectedId, checked)
         }
     }
 
@@ -219,37 +284,6 @@ class WidgetProvider : AppWidgetProvider() {
                 else -> WidgetListItemActivity.addIntent(context, noteId)
             }
         )
-    }
-
-    private suspend fun changeChildChecked(
-        note: BaseNote,
-        childPosition: Int,
-        checked: Boolean,
-        baseNoteDao: BaseNoteDao,
-        noteId: Long,
-    ) {
-        val parentPosition = note.items.findParentPosition(childPosition)!!
-        val parent = note.items[parentPosition]
-        val childrenPositions = note.items.findChildrenPositions(parentPosition)
-        if (parent.checked != checked) {
-            if (checked) {
-                // If the last unchecked child is being checked also check parent
-                if (childrenPositions.none { !note.items[it].checked && it != childPosition }) {
-                    baseNoteDao.updateChecked(noteId, listOf(childPosition, parentPosition), true)
-                } else {
-                    baseNoteDao.updateChecked(noteId, childPosition, true)
-                }
-            } else {
-                if (parent.checked) {
-                    // If any child is unchecked the parent is unchecked too
-                    baseNoteDao.updateChecked(noteId, listOf(childPosition, parentPosition), false)
-                } else {
-                    baseNoteDao.updateChecked(noteId, childPosition, false)
-                }
-            }
-        } else {
-            baseNoteDao.updateChecked(noteId, childPosition, false)
-        }
     }
 
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
@@ -594,6 +628,15 @@ class WidgetProvider : AppWidgetProvider() {
             )
         }
 
+        internal fun getChapterIntent(noteId: Long, revision: Int, start: Int, collapse: Boolean) =
+            Intent(ACTION_FOLD_CHAPTER).apply {
+                putExtra(EXTRA_SELECTED_BASE_NOTE, noteId)
+                putExtra(EXTRA_REVISION, revision)
+                putExtra(EXTRA_POSITION, start)
+                putExtra(EXTRA_COLLAPSE, collapse)
+                data = Uri.parse(toUri(Intent.URI_INTENT_SCHEME))
+            }
+
         fun getWidgetShowSectionIntent(noteId: Long, section: Int): Intent =
             Intent().apply {
                 action = ACTION_SHOW_SECTION
@@ -609,15 +652,19 @@ class WidgetProvider : AppWidgetProvider() {
                 data = Uri.parse(toUri(Intent.URI_INTENT_SCHEME))
             }
 
-        fun getWidgetOpenNoteIntent(noteType: Type, noteId: Long): Intent {
-            return Intent().setOpenNoteIntent(noteType, noteId)
+        fun getWidgetOpenNoteIntent(noteType: Type, noteId: Long, textOffset: Int? = null): Intent {
+            return Intent().setOpenNoteIntent(noteType, noteId).apply {
+                if (textOffset != null) putExtra(EXTRA_TEXT_OFFSET, textOffset)
+            }
         }
 
-        fun getWidgetCheckedChangeIntent(listNoteId: Long, position: Int): Intent {
+        fun getWidgetCheckedChangeIntent(listNoteId: Long, position: Int, item: ListItem): Intent {
             return Intent().apply {
                 action = ACTION_CHECKED_CHANGED
                 putExtra(EXTRA_POSITION, position)
                 putExtra(EXTRA_SELECTED_BASE_NOTE, listNoteId)
+                putExtra(EXTRA_ITEM_ID, item.stableId)
+                putExtra(EXTRA_TARGET_CHECKED, !item.checked)
                 data = Uri.parse(toUri(Intent.URI_INTENT_SCHEME))
             }
         }
@@ -768,7 +815,11 @@ class WidgetProvider : AppWidgetProvider() {
             val intent = Intent(context, clazz)
             intent.putExtra(EXTRA_SELECTED_BASE_NOTE, noteId)
             intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
-            originalIntent?.let { intent.data = it.data }
+            originalIntent?.let {
+                intent.data = it.data
+                val offset = it.getIntExtra(EXTRA_TEXT_OFFSET, -1)
+                if (offset >= 0) intent.putExtra(EXTRA_TEXT_OFFSET, offset)
+            }
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             return intent
         }
@@ -807,7 +858,12 @@ class WidgetProvider : AppWidgetProvider() {
         private const val ACTION_DELETE_ITEM = "com.philkes.notallyx.ACTION_WIDGET_DELETE_ITEM"
         private const val ACTION_ADD_ITEM = "com.philkes.notallyx.ACTION_WIDGET_ADD_ITEM"
         private const val EXTRA_ITEM_BODY = "com.philkes.notallyx.EXTRA_ITEM_BODY"
+        private const val EXTRA_ITEM_ID = "com.philkes.notallyx.EXTRA_ITEM_ID"
+        private const val EXTRA_TARGET_CHECKED = "com.philkes.notallyx.EXTRA_TARGET_CHECKED"
         private const val ACTION_SHOW_SECTION = "com.philkes.notallyx.ACTION_WIDGET_SHOW_SECTION"
+        private const val ACTION_FOLD_CHAPTER = "com.philkes.notallyx.ACTION_FOLD_CHAPTER"
+        private const val EXTRA_REVISION = "com.philkes.notallyx.EXTRA_REVISION"
+        private const val EXTRA_COLLAPSE = "com.philkes.notallyx.EXTRA_COLLAPSE"
         private const val ACTION_OPEN_LINK = "com.philkes.notallyx.ACTION_WIDGET_OPEN_LINK"
         private const val EXTRA_URL = "com.philkes.notallyx.EXTRA_WIDGET_URL"
         private const val TAG = "WidgetProvider"
@@ -815,5 +871,6 @@ class WidgetProvider : AppWidgetProvider() {
             "com.philkes.notallyx.ACTION_TOGGLE_NOTE_CHOICES"
         internal const val ACTION_PICK_WIDGET_NOTE = "com.philkes.notallyx.ACTION_PICK_WIDGET_NOTE"
         const val EXTRA_POSITION = "notallyx.intent.extra.com.philkes.notallyx.EXTRA_POSITION"
+        internal const val EXTRA_TEXT_OFFSET = "com.philkes.notallyx.EXTRA_WIDGET_TEXT_OFFSET"
     }
 }

@@ -21,7 +21,32 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:gravity="end|center_vertical"
                 android:orientation="horizontal">
+
+                <LinearLayout
+                    android:id="@+id/ChapterControls"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:visibility="gone">
+
+                    <ImageButton
+                        android:id="@+id/ExpandChapters"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:background="?attr/actionBarItemBackground"
+                        android:contentDescription="@string/expand_all_chapters"
+                        app:srcCompat="@drawable/expand_chapters" />
+
+                    <ImageButton
+                        android:id="@+id/CollapseChapters"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:background="?attr/actionBarItemBackground"
+                        android:contentDescription="@string/collapse_all_chapters"
+                        app:srcCompat="@drawable/collapse_chapters" />
+                </LinearLayout>
 
                 <EditText
                     android:id="@+id/EnterSearchKeyword"
@@ -331,5 +356,17 @@
         </androidx.constraintlayout.widget.ConstraintLayout>
 
     </com.google.android.material.bottomappbar.BottomAppBar>
+
+    <com.google.android.material.floatingactionbutton.FloatingActionButton
+        android:id="@+id/FloatingContents"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="16dp"
+        android:layout_marginBottom="80dp"
+        android:contentDescription="@string/table_of_contents_settings"
+        android:visibility="gone"
+        app:fabCustomSize="48dp"
+        app:srcCompat="@drawable/toc" />
 
 </androidx.coordinatorlayout.widget.CoordinatorLayout>

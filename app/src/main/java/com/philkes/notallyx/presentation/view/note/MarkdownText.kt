@@ -1,5 +1,6 @@
 package com.philkes.notallyx.presentation.view.note
 
+import android.content.Context
 import android.graphics.Typeface
 import android.os.Build
 import android.text.Editable
@@ -13,6 +14,7 @@ import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
 import android.text.style.URLSpan
 import androidx.core.text.HtmlCompat
+import com.philkes.notallyx.R
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.NoteFormat
 import com.philkes.notallyx.presentation.applySpans
@@ -84,13 +86,45 @@ fun CharSequence.markdownHeadings(): List<MarkdownHeading> {
         .sortedBy { it.start }
 }
 
-/**
- * Entries of a table of contents: the top two heading levels of the note, relative to its highest
- * level since a note may start with "##" headings.
- */
-fun List<MarkdownHeading>.tableOfContents(): List<MarkdownHeading> {
+const val MAX_TOC_DEPTH = 6
+
+data class MarkdownTocEntry(val heading: MarkdownHeading, val number: String, val indent: Int)
+
+internal fun MarkdownTocEntry.prefix(context: Context): CharSequence =
+    SpannableStringBuilder(context.getString(R.string.table_of_contents_entry, number, "")).apply {
+        styleHeading(heading.level, 0, length)
+    }
+
+private fun Editable.styleHeading(level: Int, start: Int, end: Int) {
+    val size =
+        when (level) {
+            1 -> 1.85f
+            2 -> 1.35f
+            3 -> 1.2f
+            4 -> 1.1f
+            5 -> 1.05f
+            else -> 1f
+        }
+    setSpan(RelativeSizeSpan(size), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    setSpan(StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+}
+
+/** Depth is relative to the shallowest heading, so a note can start at ## or deeper. */
+fun List<MarkdownHeading>.tableOfContents(depth: Int): List<MarkdownTocEntry> {
+    if (depth <= 0) return emptyList()
     val topLevel = minOfOrNull { it.level } ?: return emptyList()
-    return filter { it.level <= topLevel + 1 }
+    val levels = mutableListOf<Int>()
+    val counters = IntArray(MAX_TOC_DEPTH)
+    return filter { it.level - topLevel < depth }
+        .map { heading ->
+            // Count actual ancestors so a jump from # to ### never introduces a zero chapter.
+            while (levels.isNotEmpty() && levels.last() >= heading.level) levels.removeLast()
+            val indent = levels.size
+            levels.add(heading.level)
+            counters[indent]++
+            counters.fill(0, indent + 1)
+            MarkdownTocEntry(heading, counters.take(indent + 1).joinToString("."), indent)
+        }
 }
 
 /** @param blankLineScale height of blank Markdown lines relative to a regular text line */
@@ -169,6 +203,7 @@ internal fun renderMarkdown(body: String, blankLineScale: Float = 1f): CharSeque
                     while (start < end && text[start] == '\n') start++
                     while (end > start && text[end - 1] == '\n') end--
                     if (end > start) {
+                        text.styleHeading(level, start, end)
                         text.setSpan(
                             MarkdownHeadingSpan(level),
                             start,
@@ -269,11 +304,12 @@ private class MarkdownHtmlRenderer(context: HtmlNodeRendererContext) :
     override fun visit(heading: Heading) {
         val marker = "$HEADING_TAG${heading.level}"
         writer.line()
-        writer.tag("h${heading.level}")
+        // Use a neutral block so HtmlCompat doesn't multiply our heading sizes by its own.
+        writer.tag("div")
         writer.tag(marker)
         visitChildren(heading)
         writer.tag("/$marker")
-        writer.tag("/h${heading.level}")
+        writer.tag("/div")
         writer.line()
     }
 

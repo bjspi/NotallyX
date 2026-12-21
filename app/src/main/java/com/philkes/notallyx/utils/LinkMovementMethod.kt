@@ -4,6 +4,7 @@ import android.graphics.RectF
 import android.text.Selection
 import android.text.Spannable
 import android.text.method.ArrowKeyMovementMethod
+import android.text.style.ClickableSpan
 import android.text.style.URLSpan
 import android.view.MotionEvent
 import android.widget.TextView
@@ -20,7 +21,7 @@ class LinkMovementMethod(
 ) : ArrowKeyMovementMethod() {
 
     /** A link under the finger: an attached [URLSpan] or one detected in plain text. */
-    private data class LinkHit(val span: URLSpan, val start: Int, val end: Int)
+    private data class LinkHit(val span: ClickableSpan, val start: Int, val end: Int)
 
     private val touchedLineBounds = RectF()
     private var isUrlHighlighted = false
@@ -48,7 +49,8 @@ class LinkMovementMethod(
             MotionEvent.ACTION_UP -> {
                 val linkOnDown = linkUnderTouchOnActionDown
                 if (linkOnDown != null && linkUnderTouch.isSameLinkAs(linkOnDown)) {
-                    onClick.invoke(linkOnDown.span)
+                    val span = linkOnDown.span
+                    if (span is URLSpan) onClick(span) else span.onClick(textView)
                 }
                 cleanupOnTouchUp(textView)
                 touchStartedOverALink
@@ -100,7 +102,7 @@ class LinkMovementMethod(
         touchedLineBounds.bottom = layout.getLineBottom(touchedLine).toFloat()
 
         if (!touchedLineBounds.contains(touchX.toFloat(), touchY.toFloat())) return null
-        text.getSpans(touchOffset, touchOffset, URLSpan::class.java).firstOrNull()?.let {
+        text.getSpans(touchOffset, touchOffset, ClickableSpan::class.java).firstOrNull()?.let {
             return LinkHit(it, text.getSpanStart(it), text.getSpanEnd(it))
         }
         if (!detectBareUrls()) return null

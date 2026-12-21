@@ -8,11 +8,13 @@
 
 ### Markdown notes and previews
 
-- Choose **Note format** in each text note’s menu to switch between Markdown and rich text. **Settings → Appearance → Markdown for new notes** sets the format for newly created text notes. Backups preserve each note’s format.
+- New text notes use Markdown by default. Change this under **Settings → Appearance → Markdown for new notes** or use **Note format** in a note’s menu to switch between Markdown and rich text. Backups preserve each note’s format.
 - The list and grid overviews, the opened note, and the home-screen widget render Markdown. Previews support headings, subheadings, nested and numbered lists, inline formatting, quotes, task checkboxes, and code with a subtle background. [Grid preview](app/src/screenshots/ScreenshotTests/markdownNote/grid.png)
 - Tap directly in the text of an editable Markdown note to edit its source. Press Enter once for a line break and twice for a blank line. Closing the keyboard restores the rendered preview.
 - Imported Markdown text notes retain their source. Markdown files containing only task entries can be imported as checklists. Exporting a Markdown note as `.md` preserves its source.
-- Choose **Show table of contents** in a Markdown note’s menu to list its top two heading levels above the text. Tap an entry to jump to that chapter. The setting is remembered for each note on this device but not stored in backups.
+- Markdown notes show a two-level **Table of contents** by default. Tap an entry to jump to its chapter. The same numbers appear beside headings in the preview, overview and widget, leaving the Markdown source unchanged. Choose **Table of contents** in the note’s menu to turn numbering off or select up to six levels. These settings are local to each note on this device.
+- **Collapsible chapters** and the **Floating contents button** are on by default. Tap an arrow to fold a section and its subheadings. Use **Expand all** or **Collapse all** in the top toolbar to change every chapter at once. The preview and widget share folded chapters until the text changes. Search and source editing always show the complete note.
+- Tap the floating button to pick a chapter while scrolling. The picker uses the selected depth, or two levels when the contents at the top are off. Choosing a chapter expands it and any folded parents.
 - URLs written as plain text that start with `http://`, `https://` or `www.` become links in the preview, except inside code.
 
 ### Links

@@ -36,8 +36,11 @@ import com.philkes.notallyx.presentation.setupReminderChip
 import com.philkes.notallyx.presentation.view.misc.ItemListener
 import com.philkes.notallyx.presentation.view.misc.highlightableview.HighlightableTextView
 import com.philkes.notallyx.presentation.view.misc.highlightableview.SEARCH_SNIPPET_ITEM_LINES
+import com.philkes.notallyx.presentation.view.note.ChapterPreview
 import com.philkes.notallyx.presentation.view.note.listitem.init
+import com.philkes.notallyx.presentation.view.note.markdownHeadings
 import com.philkes.notallyx.presentation.view.note.renderedBody
+import com.philkes.notallyx.presentation.view.note.tableOfContents
 import com.philkes.notallyx.presentation.viewmodel.preference.DateFormat
 import com.philkes.notallyx.presentation.viewmodel.preference.NotesSortBy
 import com.philkes.notallyx.presentation.viewmodel.preference.TimeFormat
@@ -59,6 +62,7 @@ data class BaseNoteVHPreferences(
     val hideLabels: Boolean,
     val hideImages: Boolean,
     val sortedBy: NotesSortBy,
+    val tocDepth: (Long) -> Int,
     val markdownBlankLineScale: Float = 1f,
     val compact: Boolean = false,
 )
@@ -204,7 +208,8 @@ class BaseNoteVH(
             if (baseNote.format == NoteFormat.MARKDOWN) {
                 if (isVisible || keyword.isNotBlank()) {
                     val scale = preferences.markdownBlankLineScale
-                    val cacheKey = RenderedMarkdownKey(baseNote.body, scale)
+                    val depth = preferences.tocDepth(baseNote.id)
+                    val cacheKey = RenderedMarkdownKey(baseNote.body, scale, depth)
                     val cached = renderedMarkdownCache.get(cacheKey)
                     if (cached != null) {
                         bindBody(cached, cached, keyword)
@@ -214,7 +219,12 @@ class BaseNoteVH(
                         text = baseNote.body
                         bodyRenderJob = scope.launch {
                             val rendered =
-                                withContext(Dispatchers.IO) { baseNote.renderedBody(scale) }
+                                withContext(Dispatchers.IO) {
+                                    val body = baseNote.renderedBody(scale)
+                                    val entries = body.markdownHeadings().tableOfContents(depth)
+                                    if (entries.isEmpty()) body
+                                    else ChapterPreview(context, body, entries).text
+                                }
                             renderedMarkdownCache.put(cacheKey, rendered)
                             bindBody(rendered, rendered, keyword)
                         }
@@ -459,7 +469,11 @@ class BaseNoteVH(
     }
 }
 
-private data class RenderedMarkdownKey(val body: String, val blankLineScale: Float)
+private data class RenderedMarkdownKey(
+    val body: String,
+    val blankLineScale: Float,
+    val tocDepth: Int,
+)
 
 // Rendered Markdown bodies of recently shown notes, so scrolling back binds them at once
 private val renderedMarkdownCache = LruCache<RenderedMarkdownKey, CharSequence>(200)

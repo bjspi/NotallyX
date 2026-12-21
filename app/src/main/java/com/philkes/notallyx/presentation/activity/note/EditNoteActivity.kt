@@ -11,18 +11,24 @@ import android.text.TextPaint
 import android.text.style.ClickableSpan
 import android.text.style.LeadingMarginSpan
 import android.text.style.StyleSpan
+import android.text.style.TtsSpan
 import android.text.style.URLSpan
 import android.view.View
 import android.view.View.GONE
 import android.view.View.VISIBLE
+import android.view.ViewGroup
 import android.widget.LinearLayout
+import androidx.appcompat.widget.TooltipCompat
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.doOnLayout
+import androidx.core.view.doOnPreDraw
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
+import androidx.core.view.updatePaddingRelative
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.radiobutton.MaterialRadioButton
 import com.philkes.notallyx.R
 import com.philkes.notallyx.data.model.NoteFormat
 import com.philkes.notallyx.data.model.NoteViewMode
@@ -31,6 +37,7 @@ import com.philkes.notallyx.data.model.getNoteIdFromUrl
 import com.philkes.notallyx.data.model.getNoteTypeFromUrl
 import com.philkes.notallyx.data.model.isNoteUrl
 import com.philkes.notallyx.databinding.BottomTextFormattingMenuBinding
+import com.philkes.notallyx.databinding.DialogMarkdownNavigationBinding
 import com.philkes.notallyx.databinding.RecyclerToggleBinding
 import com.philkes.notallyx.presentation.addIconButton
 import com.philkes.notallyx.presentation.dp
@@ -42,13 +49,22 @@ import com.philkes.notallyx.presentation.setOnNextAction
 import com.philkes.notallyx.presentation.showKeyboard
 import com.philkes.notallyx.presentation.showToast
 import com.philkes.notallyx.presentation.view.misc.highlightableview.HighlightSpan
+import com.philkes.notallyx.presentation.view.note.ChapterArrowSpan
+import com.philkes.notallyx.presentation.view.note.ChapterPreview
+import com.philkes.notallyx.presentation.view.note.MAX_TOC_DEPTH
+import com.philkes.notallyx.presentation.view.note.MarkdownChapter
+import com.philkes.notallyx.presentation.view.note.MarkdownHeading
+import com.philkes.notallyx.presentation.view.note.MarkdownTocEntry
 import com.philkes.notallyx.presentation.view.note.NoteLinesDrawable
 import com.philkes.notallyx.presentation.view.note.TextFormattingAdapter
 import com.philkes.notallyx.presentation.view.note.action.Action
 import com.philkes.notallyx.presentation.view.note.action.AddNoteBottomSheet
+import com.philkes.notallyx.presentation.view.note.markdownChapters
 import com.philkes.notallyx.presentation.view.note.markdownHeadings
 import com.philkes.notallyx.presentation.view.note.renderMarkdown
+import com.philkes.notallyx.presentation.view.note.revealedAt
 import com.philkes.notallyx.presentation.view.note.tableOfContents
+import com.philkes.notallyx.presentation.viewmodel.preference.NotallyXPreferences.Companion.DEFAULT_TOC_DEPTH
 import com.philkes.notallyx.presentation.viewmodel.preference.markdownBlankLineScale
 import com.philkes.notallyx.presentation.widget.WidgetProvider
 import com.philkes.notallyx.presentation.withAlpha
@@ -74,11 +90,16 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     private var markdownPreviewJob: Job? = null
     private var markdownPreviewSource: String? = null
     private var renderedMarkdown: CharSequence = ""
+    private var headings = emptyList<MarkdownHeading>()
+    private var chapters = emptyList<MarkdownChapter>()
+    private var folded = emptySet<Int>()
+    private var chapterPreview: ChapterPreview? = null
     private var markdownPreviewScale = 1f
     private var editingMarkdown = false
     private var lastPreviewTouch: Pair<Float, Float>? = null
     private var lastContentTouchY = -1f
     private var keyboardVisible = false
+    private var pendingWidgetOffset: Int? = null
     // Set when a tap opened a link, so the same tap does not also start editing the source
     private var previewLinkTapped = false
 
@@ -88,7 +109,22 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     private val canFormatText: Boolean
         get() = canEdit && notallyModel.format == NoteFormat.TEXT
 
+    private val chapterMargin by lazy { binding.MarkdownPreview.paddingStart }
+
     override fun configureUI() {
+        for (button in listOf(binding.ExpandChapters, binding.CollapseChapters)) {
+            TooltipCompat.setTooltipText(button, button.contentDescription)
+        }
+        binding.ExpandChapters.setOnClickListener { saveFolds(emptySet()) }
+        binding.CollapseChapters.setOnClickListener {
+            saveFolds(chapters.mapTo(mutableSetOf()) { it.start })
+        }
+        binding.FloatingContents.setOnClickListener { showContentsMenu() }
+        binding.BottomAppBarLayout.addOnLayoutChangeListener { bar, _, _, _, _, _, _, _, _ ->
+            binding.FloatingContents.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+                bottomMargin = bar.height + 16.dp
+            }
+        }
         binding.EnterTitle.setOnNextAction {
             if (isMarkdown) startBodyEditing() else binding.EnterBody.requestFocus()
         }
@@ -140,10 +176,12 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
      */
     private fun previewTapToSourceOffset(): Int? {
         val (x, y) = lastPreviewTouch ?: return null
-        val rendered = binding.MarkdownPreview.text?.toString().orEmpty()
+        val rendered = renderedMarkdown.toString()
         val source = notallyModel.body.toString()
         if (rendered.isEmpty() || source.isEmpty()) return null
-        val offset = binding.MarkdownPreview.getOffsetForPosition(x, y).coerceIn(0, rendered.length)
+        val visible = binding.MarkdownPreview.getOffsetForPosition(x, y).coerceAtLeast(0)
+        val offset =
+            (chapterPreview?.originalOffset(visible) ?: visible).coerceAtMost(rendered.length)
         val estimate = (source.length.toLong() * offset / rendered.length).toInt()
         val wordStart =
             rendered.lastIndexOfAny(charArrayOf(' ', '\n', '\u00A0'), offset - 1).let { it + 1 }
@@ -178,12 +216,23 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         }
     }
 
+    override fun startSearch() {
+        super.startSearch()
+        if (binding.MarkdownPreview.isVisible) displayChapters()
+    }
+
+    override fun endSearch() {
+        super.endSearch()
+        if (binding.MarkdownPreview.isVisible) displayChapters()
+    }
+
     override suspend fun highlightSearchResults(search: String): Int {
         binding.EnterBody.clearHighlights()
         val inPreview = binding.MarkdownPreview.isVisible
         // Code in the preview keeps its spaces as NBSPs; match them like regular spaces
         val text =
-            if (inPreview) renderedMarkdown.toString().replace('\u00A0', ' ')
+            if (inPreview)
+                (chapterPreview?.text ?: renderedMarkdown).toString().replace('\u00A0', ' ')
             else notallyModel.body.toString()
         searchResultIndices =
             if (search.isEmpty()) emptyList()
@@ -221,9 +270,10 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     }
 
     private fun highlightMarkdownPreview(selectedIndex: Int) {
+        if (!isInSearchMode()) return
         binding.MarkdownPreview.apply {
             text =
-                SpannableString(renderedMarkdown).apply {
+                SpannableString(chapterPreview?.text ?: renderedMarkdown).apply {
                     searchResultIndices.take(1000).forEachIndexed { index, (start, end) ->
                         if (end <= length) {
                             val color =
@@ -272,7 +322,12 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     override fun setStateFromModel(savedInstanceState: Bundle?) {
         editingMarkdown = false
         super.setStateFromModel(savedInstanceState)
+        pendingWidgetOffset =
+            intent.getIntExtra(WidgetProvider.EXTRA_TEXT_OFFSET, -1).takeIf {
+                savedInstanceState == null && it >= 0
+            }
         updateEditText()
+        if (!isMarkdown || markdownPreviewSource != null) scrollToWidgetRow()
         savedInstanceState?.let {
             val selectionStart = it.getInt(EXTRA_SELECTION_START, -1)
             val selectionEnd = it.getInt(EXTRA_SELECTION_END, -1)
@@ -286,6 +341,25 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                     binding.EnterBody.focusAndSelect(selectionStart, selectionEnd)
                 }
             }
+        }
+    }
+
+    /** Widget offsets refer to the displayed text, including any Markdown rendering. */
+    private fun scrollToWidgetRow() {
+        val original = pendingWidgetOffset ?: return
+        pendingWidgetOffset = null
+        if (isMarkdown) revealChapter(original, includeHeading = false)
+        val offset =
+            if (isMarkdown) chapterPreview?.visibleOffset(original) ?: original else original
+        val body = if (isMarkdown) binding.MarkdownPreview else binding.EnterBody
+        binding.ScrollView.doOnPreDraw {
+            val layout = body.layout ?: return@doOnPreDraw
+            if (offset > layout.text.length || !body.isVisible) return@doOnPreDraw
+            val line = layout.getLineForOffset(offset)
+            binding.ScrollView.scrollTo(
+                0,
+                body.top + body.totalPaddingTop + layout.getLineTop(line),
+            )
         }
     }
 
@@ -307,23 +381,55 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                 true
             },
             if (isMarkdown) {
-                val shown = isTableOfContentsEnabled
-                Action(
-                    if (shown) R.string.hide_table_of_contents else R.string.show_table_of_contents,
-                    R.drawable.toc,
-                ) {
-                    toggleTableOfContents(!shown)
+                Action(R.string.table_of_contents_settings, R.drawable.toc) {
+                    chooseChapterOptions()
                     true
                 }
             } else null,
         )
 
-    private val isTableOfContentsEnabled: Boolean
-        get() =
-            notallyModel.id != 0L &&
-                notallyModel.id.toString() in preferences.markdownTocNotes.value
+    private val tocDepth: Int
+        get() = preferences.getMarkdownTocDepth(notallyModel.id)
 
-    private fun toggleTableOfContents(show: Boolean) {
+    private fun chooseChapterOptions() {
+        val options =
+            (0..MAX_TOC_DEPTH).map { depth ->
+                when (depth) {
+                    0 -> getString(R.string.off)
+                    1 -> getString(R.string.toc_main_headings)
+                    else ->
+                        getString(R.string.toc_levels, depth, List(depth) { 1 }.joinToString("."))
+                }
+            }
+        val dialog = DialogMarkdownNavigationBinding.inflate(layoutInflater)
+        val id = notallyModel.id
+        dialog.folding.isChecked = preferences.chaptersEnabled(id)
+        dialog.floating.isChecked = preferences.floatingTocEnabled(id)
+        options.forEachIndexed { index, label ->
+            val button =
+                MaterialRadioButton(this).apply {
+                    this.id = View.generateViewId()
+                    text = label
+                    minHeight = 48.dp
+                }
+            dialog.depth.addView(button)
+            if (index == tocDepth) dialog.depth.check(button.id)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.table_of_contents_settings)
+            .setView(dialog.root)
+            .setPositiveButton(R.string.save) { _, _ ->
+                val depth =
+                    dialog.depth.indexOfChild(
+                        dialog.depth.findViewById(dialog.depth.checkedRadioButtonId)
+                    )
+                setChapterOptions(depth, dialog.folding.isChecked, dialog.floating.isChecked)
+            }
+            .setCancelButton()
+            .show()
+    }
+
+    private fun setChapterOptions(depth: Int, folding: Boolean, floating: Boolean) {
         lifecycleScope.launch {
             // A new note needs its ID before the setting can be remembered for it
             if (notallyModel.id == 0L) {
@@ -337,23 +443,130 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                     return@launch
                 }
             }
-            val id = notallyModel.id.toString()
-            val notes = preferences.markdownTocNotes.value
-            preferences.markdownTocNotes.save(if (show) notes + id else notes - id)
-            updateTableOfContents()
-            WidgetProvider.sendBroadcast(application, longArrayOf(notallyModel.id))
+            val id = notallyModel.id
+            preferences.setMarkdownTocDepth(id, depth)
+            preferences.setChapterOptions(id, folding, floating)
+            displayChapters()
+            // A section index can refer to a different heading after changing depth.
+            sendBroadcast(
+                WidgetProvider.getWidgetShowSectionIntent(id, -1)
+                    .setClass(this@EditNoteActivity, WidgetProvider::class.java)
+            )
         }
     }
 
-    /** Shows the top two heading levels of the rendered Markdown above the note's text. */
-    private fun updateTableOfContents() {
+    override fun onRestart() {
+        super.onRestart()
+        if (binding.MarkdownPreview.isVisible && !isInSearchMode() && folded != savedFolds())
+            displayChapters()
+    }
+
+    private fun savedFolds() =
+        preferences.foldedChapters(notallyModel.id, markdownPreviewSource.hashCode())
+
+    private fun displayChapters() {
+        folded = savedFolds()
+        val entries =
+            if (binding.MarkdownPreview.isVisible) headings.tableOfContents(tocDepth)
+            else emptyList()
+        val foldable =
+            if (
+                binding.MarkdownPreview.isVisible &&
+                    !isInSearchMode() &&
+                    preferences.chaptersEnabled(notallyModel.id)
+            )
+                chapters
+            else emptyList()
+        binding.ChapterControls.isVisible = foldable.isNotEmpty()
+        binding.ExpandChapters.isEnabled = foldable.any { it.start in folded }
+        binding.CollapseChapters.isEnabled = foldable.any { it.start !in folded }
+        chapterPreview =
+            if (foldable.isEmpty() && entries.isEmpty()) null
+            else ChapterPreview(this, renderedMarkdown, entries, foldable, folded, ::chapterArrow)
+        // Reserve the normal text inset for the arrows, including on wrapped headings.
+        val margin = chapterMargin
+        binding.MarkdownPreview.updatePaddingRelative(start = if (foldable.isEmpty()) margin else 0)
+        if (foldable.isNotEmpty()) {
+            chapterPreview?.text?.apply {
+                setSpan(
+                    LeadingMarginSpan.Standard(margin),
+                    0,
+                    length,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+            }
+        }
+        binding.MarkdownPreview.text = chapterPreview?.text ?: renderedMarkdown
+        updateTableOfContents(entries)
+        binding.MarkdownPreview.doOnLayout { updateJumpButtonsVisibility() }
+    }
+
+    private fun chapterArrow(chapter: MarkdownChapter, collapsed: Boolean): CharSequence {
+        val symbol = getString(if (collapsed) R.string.chapter_closed else R.string.chapter_open)
+        val label =
+            getString(
+                if (collapsed) R.string.chapter_expand else R.string.chapter_collapse,
+                chapter.title,
+            )
+        val toggle =
+            object : ClickableSpan() {
+                override fun onClick(widget: View) {
+                    previewLinkTapped = true
+                    saveFolds(if (collapsed) folded - chapter.start else folded + chapter.start)
+                }
+
+                override fun updateDrawState(ds: TextPaint) {
+                    ds.isUnderlineText = false
+                }
+            }
+        return SpannableString(symbol).apply {
+            setSpan(
+                LeadingMarginSpan.Standard(-chapterMargin, 0),
+                0,
+                length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+            setSpan(ChapterArrowSpan(chapterMargin), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(TtsSpan.TextBuilder(label).build(), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(toggle, 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
+    private fun saveFolds(next: Set<Int>) {
+        if (folded == next) return
+        val id = notallyModel.id
+        preferences.setFoldedChapters(id, markdownPreviewSource.hashCode(), next)
+        displayChapters()
+        WidgetProvider.sendBroadcast(this, longArrayOf(id))
+    }
+
+    private fun revealChapter(offset: Int, includeHeading: Boolean) {
+        if (chapterPreview != null && folded.isNotEmpty())
+            saveFolds(chapters.revealedAt(offset, folded, includeHeading))
+    }
+
+    private fun showContentsMenu() {
+        val entries = headings.tableOfContents(tocDepth.takeIf { it > 0 } ?: DEFAULT_TOC_DEPTH)
+        val labels = entries.map { (heading, number, indent) ->
+            "\u2003".repeat(indent) +
+                getString(R.string.table_of_contents_entry, number, heading.title)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.table_of_contents_settings)
+            .setItems(labels.toTypedArray()) { _, index ->
+                scrollToPreviewOffset(entries[index].heading.start)
+            }
+            .setCancelButton()
+            .show()
+    }
+
+    private fun updateTableOfContents(entries: List<MarkdownTocEntry> = emptyList()) {
         val toc = binding.TableOfContents
-        val headings =
-            if (binding.MarkdownPreview.isVisible && isTableOfContentsEnabled) {
-                renderedMarkdown.markdownHeadings()
-            } else emptyList()
-        val entries = headings.tableOfContents()
-        val topLevel = entries.minOfOrNull { it.level }
+        binding.FloatingContents.isVisible =
+            binding.MarkdownPreview.isVisible &&
+                !isInSearchMode() &&
+                headings.isNotEmpty() &&
+                preferences.floatingTocEnabled(notallyModel.id)
         toc.isVisible = entries.isNotEmpty()
         if (entries.isEmpty()) {
             toc.text = null
@@ -362,10 +575,10 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         val text = SpannableStringBuilder()
         text.append(getString(R.string.table_of_contents))
         text.setSpan(StyleSpan(Typeface.BOLD), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        entries.forEach { heading ->
+        entries.forEach { (heading, number, indent) ->
             text.append('\n')
             val start = text.length
-            text.append(heading.title)
+            text.append(getString(R.string.table_of_contents_entry, number, heading.title))
             text.setSpan(
                 object : ClickableSpan() {
                     override fun onClick(widget: View) = scrollToPreviewOffset(heading.start)
@@ -379,9 +592,9 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                 text.length,
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
             )
-            if (heading.level > topLevel!!) {
+            if (indent > 0) {
                 text.setSpan(
-                    LeadingMarginSpan.Standard(16.dp),
+                    LeadingMarginSpan.Standard(indent * 16.dp),
                     start,
                     text.length,
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
@@ -393,9 +606,15 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     }
 
     private fun scrollToPreviewOffset(offset: Int) {
-        val layout = binding.MarkdownPreview.layout ?: return
-        val line = layout.getLineForOffset(offset.coerceIn(0, layout.text.length))
-        binding.ScrollView.smoothScrollTo(0, binding.MarkdownPreview.top + layout.getLineTop(line))
+        revealChapter(offset, includeHeading = true)
+        binding.MarkdownPreview.doOnLayout {
+            val layout = binding.MarkdownPreview.layout ?: return@doOnLayout
+            val line = layout.getLineForOffset(chapterPreview?.visibleOffset(offset) ?: offset)
+            binding.ScrollView.smoothScrollTo(
+                0,
+                binding.MarkdownPreview.top + layout.getLineTop(line),
+            )
+        }
     }
 
     private fun chooseNoteFormat() {
@@ -452,8 +671,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                 if (!visibilityChanged) return
                 // Unchanged source: show the cached rendering at once so the scroll position stays
                 markdownPreviewJob?.cancel()
-                binding.MarkdownPreview.text = renderedMarkdown
-                updateTableOfContents()
+                displayChapters()
                 if (isInSearchMode()) updateSearchResults(search.query)
                 binding.MarkdownPreview.doOnLayout { updateJumpButtonsVisibility() }
                 return
@@ -464,14 +682,20 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             // Keep the previous rendering until the new one is ready, so the content does not
             // collapse and reset the scroll position
             markdownPreviewJob = lifecycleScope.launch {
-                val rendered =
-                    withContext(Dispatchers.IO) { renderMarkdown(source, blankLineScale) }
+                val (rendered, titles, sections) =
+                    withContext(Dispatchers.IO) {
+                        val text = renderMarkdown(source, blankLineScale)
+                        val titles = text.markdownHeadings()
+                        Triple(text, titles, text.markdownChapters(titles))
+                    }
                 markdownPreviewSource = source
                 markdownPreviewScale = blankLineScale
                 renderedMarkdown = rendered
+                headings = titles
+                chapters = sections
                 searchResultIndices = emptyList()
-                binding.MarkdownPreview.text = rendered
-                updateTableOfContents()
+                displayChapters()
+                scrollToWidgetRow()
                 if (isInSearchMode()) updateSearchResults(search.query)
                 binding.MarkdownPreview.doOnLayout {
                     binding.ScrollView.scrollTo(0, scrollY)
@@ -480,6 +704,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             }
         } else if (visibilityChanged) {
             markdownPreviewJob?.cancel()
+            binding.ChapterControls.isVisible = false
             updateTableOfContents()
             if (isInSearchMode()) updateSearchResults(search.query)
             binding.EnterBody.doOnLayout { updateJumpButtonsVisibility() }

@@ -32,6 +32,14 @@ adb shell content insert --uri content://com.philkes.notallyx.debug.adb/notes --
 
 Use the JSON arrays returned by the query as templates for `spans` and `items`. Span positions are zero-based UTF-16 offsets with exclusive ends. A body update without spans clears the old rich-text formatting. A format-only update keeps the source and its saved spans. Checklist items are listed in display order, with each child following its parent or sibling.
 
+Check how many Markdown notes use two heading levels, collapsible chapters and the floating contents button. The result also shows whether new text notes use Markdown.
+
+```sh
+adb shell content call --uri content://com.philkes.notallyx.debug.adb --method markdownNavigation
+```
+
+Append `--arg defaults` to enable Markdown for new text notes and restore these three navigation defaults for **all Markdown notes**, including the archive and bin. This replaces individual navigation preferences on this device. Note contents, saved folds, rich-text notes and checklists stay unchanged.
+
 Download a note as a UTF-8 Markdown file. This preserves the source for a Markdown note and exports existing formatting for text notes and checklists.
 
 ```sh

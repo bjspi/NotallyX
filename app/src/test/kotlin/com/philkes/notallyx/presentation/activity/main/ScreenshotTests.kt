@@ -5,11 +5,15 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.TextView
 import androidx.annotation.IdRes
 import androidx.annotation.StringRes
+import androidx.appcompat.widget.Toolbar
 import androidx.core.view.GravityCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -29,7 +33,9 @@ import androidx.test.espresso.action.ViewActions.typeText
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.RootMatchers.isDialog
 import androidx.test.espresso.matcher.ViewMatchers.Visibility
+import androidx.test.espresso.matcher.ViewMatchers.isChecked
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.isEnabled
 import androidx.test.espresso.matcher.ViewMatchers.isRoot
 import androidx.test.espresso.matcher.ViewMatchers.withEffectiveVisibility
 import androidx.test.espresso.matcher.ViewMatchers.withId
@@ -45,13 +51,20 @@ import com.philkes.notallyx.data.imports.google.GoogleKeepImporterTest.Companion
 import com.philkes.notallyx.data.model.Label
 import com.philkes.notallyx.data.model.NoteFormat
 import com.philkes.notallyx.data.model.Reminder
+import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.presentation.activity.main.MainActivity.Companion.EXTRA_FRAGMENT_TO_OPEN
 import com.philkes.notallyx.presentation.activity.note.EditActivity.Companion.EXTRA_SELECTED_BASE_NOTE
 import com.philkes.notallyx.presentation.activity.note.EditNoteActivity
 import com.philkes.notallyx.presentation.view.note.NoteLinesDrawable
 import com.philkes.notallyx.presentation.view.note.action.MoreNoteBottomSheet
+import com.philkes.notallyx.presentation.view.note.renderedBody
 import com.philkes.notallyx.presentation.viewmodel.preference.NotesView
+import com.philkes.notallyx.presentation.widget.WidgetFactory
+import com.philkes.notallyx.presentation.widget.WidgetNoteRow
+import com.philkes.notallyx.presentation.widget.WidgetProvider
+import com.philkes.notallyx.presentation.widget.widgetNoteRows
 import com.philkes.notallyx.test.FakeAndroidKeyStore
+import com.philkes.notallyx.test.app
 import com.philkes.notallyx.test.byContentDescription
 import com.philkes.notallyx.test.byId
 import com.philkes.notallyx.test.byText
@@ -68,9 +81,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import org.hamcrest.Matchers.not
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
@@ -158,6 +171,346 @@ class ScreenshotTests {
     }
 
     @Test
+    fun enterAfterSmileyKeepsBothHalvesTogether() = runTest {
+        val source = "Hello 🙂 there"
+        val noteId =
+            withContext(Dispatchers.IO) {
+                database.getBaseNoteDao().insert(createBaseNote(body = source))
+            }
+        try {
+            val intent =
+                Intent(context, EditNoteActivity::class.java)
+                    .putExtra(EXTRA_SELECTED_BASE_NOTE, noteId)
+            ActivityScenario.launch<EditNoteActivity>(intent).use { scenario ->
+                waitUntilSucceeds { R.id.EnterBody.byId().check(matches(withText(source))) }
+                scenario.onActivity { activity ->
+                    val body = activity.findViewById<EditText>(R.id.EnterBody)
+                    body.requestFocus()
+                    val input = checkNotNull(body.onCreateInputConnection(EditorInfo()))
+                    // A preview tap can estimate a cursor inside the UTF-16 pair.
+                    body.setSelection(source.indexOf("🙂") + 1)
+                    input.commitText("\n", 1)
+                    assertEquals("Hello 🙂\n there", body.text.toString())
+                    assertEquals("Hello 🙂\n there", activity.notallyModel.body.toString())
+                }
+            }
+        } finally {
+            withContext(Dispatchers.IO) { database.getBaseNoteDao().delete(noteId) }
+        }
+    }
+
+    @Test
+    fun widgetOpensTappedLineInTextAndMarkdownPreview() = runTest {
+        for (format in listOf(NoteFormat.TEXT, NoteFormat.MARKDOWN)) {
+            val markdown = format == NoteFormat.MARKDOWN
+            val source =
+                (1..120).joinToString("\n") { if (markdown) "**Line $it**" else "Line $it" }
+            val note =
+                createBaseNote(body = source, timestamp = fixedTime.time).copy(format = format)
+            val noteId = withContext(Dispatchers.IO) { database.getBaseNoteDao().insert(note) }
+            try {
+                val rows = widgetNoteRows(note.renderedBody(), tocDepth = 0, section = -1)
+                val target = rows[79] as WidgetNoteRow.Text
+                val click = WidgetProvider.getWidgetOpenNoteIntent(Type.NOTE, noteId, target.start)
+                WidgetProvider().onReceive(app, click)
+                val intent = shadowOf(app).nextStartedActivity
+                ActivityScenario.launch<EditNoteActivity>(intent).use {
+                    val bodyId = if (markdown) R.id.MarkdownPreview else R.id.EnterBody
+                    waitUntilSucceeds {
+                        bodyId.byId().check { view, error ->
+                            error?.let { throw it }
+                            val body = view as TextView
+                            val scroll =
+                                body.rootView.findViewById<NestedScrollView>(R.id.ScrollView)
+                            val offset = body.text.indexOf("Line 80")
+                            assertTrue(offset > 0)
+                            val line = body.layout.getLineForOffset(offset)
+                            assertEquals(
+                                body.top + body.totalPaddingTop + body.layout.getLineTop(line),
+                                scroll.scrollY,
+                            )
+                        }
+                    }
+                    if (markdown)
+                        onView(isRoot()).captureRoboImage("ScreenshotTests/widget/markdownLine.png")
+                }
+            } finally {
+                withContext(Dispatchers.IO) { database.getBaseNoteDao().delete(noteId) }
+            }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "+de-rDE")
+    fun chapterButtonsFoldNestedHeadingsWithoutContentsAndRespectDisabledMarkers() = runTest {
+        val source = "# Reise\n## Zug\nPlatz 42\n# Hotel\nZimmer 1"
+        val note =
+            createBaseNote(body = source, timestamp = fixedTime.time)
+                .copy(format = NoteFormat.MARKDOWN)
+        val id = withContext(Dispatchers.IO) { database.getBaseNoteDao().insert(note) }
+        val intent =
+            Intent(context, EditNoteActivity::class.java).putExtra(EXTRA_SELECTED_BASE_NOTE, id)
+        try {
+            preferences.setMarkdownTocDepth(id, 0)
+            preferences.setChapterOptions(id, true, false)
+            ActivityScenario.launch<EditNoteActivity>(intent).use { scenario ->
+                waitUntilSucceeds { R.id.ExpandChapters.byId().check(matches(not(isEnabled()))) }
+                R.id.CollapseChapters.byId().perform(click())
+                waitUntilSucceeds {
+                    R.id.MarkdownPreview.byId().check(matches(withText("▸Reise\n▸Hotel")))
+                    R.id.CollapseChapters.byId().check(matches(not(isEnabled())))
+                }
+                assertEquals(3, preferences.foldedChapters(id, source.hashCode()).size)
+                onView(isRoot()).captureRoboImage("ScreenshotTests/markdownNote/allCollapsed.png")
+                R.id.ExpandChapters.byId().perform(click())
+                waitUntilSucceeds {
+                    R.id.MarkdownPreview.byId()
+                        .check(matches(withText("▾Reise\n▾Zug\nPlatz 42\n▾Hotel\nZimmer 1")))
+                }
+                assertTrue(preferences.foldedChapters(id, source.hashCode()).isEmpty())
+                scenario.onActivity { clickNoteAction(it, R.string.tap_for_more_options) }
+                onView(withText(R.string.table_of_contents_settings))
+                    .inRoot(isDialog())
+                    .perform(click())
+                onView(withId(R.id.folding)).inRoot(isDialog()).perform(click())
+                onView(withText(R.string.save)).inRoot(isDialog()).perform(click())
+                waitUntilSucceeds {
+                    R.id.ChapterControls.byId(checkDisplayed = false)
+                        .check(matches(withEffectiveVisibility(Visibility.GONE)))
+                    R.id.MarkdownPreview.byId()
+                        .check(matches(withText("Reise\nZug\nPlatz 42\nHotel\nZimmer 1")))
+                }
+                scenario.onActivity { assertEquals(source, it.notallyModel.body.toString()) }
+            }
+        } finally {
+            preferences.resetMarkdownNavigation(listOf(id))
+            withContext(Dispatchers.IO) { database.getBaseNoteDao().delete(id) }
+        }
+    }
+
+    @Test
+    fun foldChaptersAndJumpFromFloatingContents() = runTest {
+        val source = "# Trip\nTickets\n## Train\nSeat 42\n# Hotel\nCheck in at 3 pm"
+        val note =
+            createBaseNote(body = source, timestamp = fixedTime.time)
+                .copy(format = NoteFormat.MARKDOWN)
+        val id = withContext(Dispatchers.IO) { database.getBaseNoteDao().insert(note) }
+        try {
+            val intent =
+                Intent(context, EditNoteActivity::class.java).putExtra(EXTRA_SELECTED_BASE_NOTE, id)
+            ActivityScenario.launch<EditNoteActivity>(intent).use { scenario ->
+                waitUntilSucceeds { R.id.MarkdownPreview.byId().check(matches(isDisplayed())) }
+                scenario.onActivity { clickNoteAction(it, R.string.tap_for_more_options) }
+                onView(withText(R.string.table_of_contents_settings))
+                    .inRoot(isDialog())
+                    .perform(click())
+                onView(withId(R.id.folding)).inRoot(isDialog()).check(matches(isChecked()))
+                onView(withId(R.id.floating)).inRoot(isDialog()).check(matches(isChecked()))
+                onView(isRoot())
+                    .inRoot(isDialog())
+                    .captureRoboImage("ScreenshotTests/markdownNote/chapterOptions.png")
+                onView(withText(R.string.save)).inRoot(isDialog()).perform(click())
+                waitUntilSucceeds { R.id.FloatingContents.byId().check(matches(isDisplayed())) }
+                scenario.onActivity { activity ->
+                    val view = activity.findViewById<TextView>(R.id.MarkdownPreview)
+                    val toolbar = activity.findViewById<Toolbar>(R.id.Toolbar)
+                    val collapse = toolbar.findViewById<View>(R.id.CollapseChapters)
+                    val search = toolbar.findViewById<View>(toolbar.menu.getItem(0).itemId)
+                    assertEquals(
+                        activity.getString(R.string.search),
+                        search.contentDescription.toString(),
+                    )
+                    val collapsePosition = IntArray(2)
+                    val searchPosition = IntArray(2)
+                    collapse.getLocationOnScreen(collapsePosition)
+                    search.getLocationOnScreen(searchPosition)
+                    assertTrue(collapsePosition[0] + collapse.width <= searchPosition[0])
+                    val body = view.layout.getPrimaryHorizontal(view.text.indexOf("Tickets"))
+                    for (number in listOf("1) Trip", "1.1) Train", "2) Hotel")) {
+                        assertEquals(
+                            body,
+                            view.layout.getPrimaryHorizontal(view.text.indexOf(number)),
+                            1f,
+                        )
+                    }
+                    val time = SystemClock.uptimeMillis()
+                    val x = view.totalPaddingLeft + view.layout.getPrimaryHorizontal(1) / 2
+                    val y = view.totalPaddingTop + view.layout.getLineBottom(0) / 2f
+                    for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                        val event = MotionEvent.obtain(time, time, action, x, y, 0)
+                        view.dispatchTouchEvent(event)
+                        event.recycle()
+                    }
+                }
+                val collapsed = "▸1) Trip\n▾2) Hotel\nCheck in at 3 pm"
+                waitUntilSucceeds {
+                    R.id.MarkdownPreview.byId().check(matches(withText(collapsed)))
+                }
+                onView(isRoot()).captureRoboImage("ScreenshotTests/markdownNote/foldedChapters.png")
+                val factory =
+                    withContext(Dispatchers.IO) {
+                        WidgetFactory(app, id).apply { onDataSetChanged() }
+                    }
+                assertEquals(7, factory.count)
+                scenario.onActivity { activity ->
+                    val parent = activity.findViewById<ViewGroup>(R.id.ContentLayout)
+                    val first = factory.getViewAt(4).apply(activity, parent)
+                    assertEquals(
+                        "▸",
+                        first.findViewById<TextView>(R.id.ChapterArrow).text.toString(),
+                    )
+                    assertEquals("1) Trip", first.findViewById<TextView>(R.id.Note).text.toString())
+                    activity.startSearch()
+                    assertEquals(
+                        View.GONE,
+                        activity.findViewById<View>(R.id.ChapterControls).visibility,
+                    )
+                    assertTrue(
+                        activity
+                            .findViewById<TextView>(R.id.MarkdownPreview)
+                            .text
+                            .contains("Seat 42")
+                    )
+                }
+                scenario.onActivity { activity ->
+                    activity
+                        .findViewById<ViewGroup>(R.id.Toolbar)
+                        .children
+                        .first { it is android.widget.ImageButton }
+                        .performClick()
+                }
+                waitUntilSucceeds {
+                    R.id.MarkdownPreview.byId().check(matches(withText(collapsed)))
+                }
+                R.id.FloatingContents.byId().perform(click())
+                onView(withText("\u20031.1) Train")).inRoot(isDialog()).perform(click())
+                scenario.onActivity { activity ->
+                    assertTrue(
+                        activity
+                            .findViewById<TextView>(R.id.MarkdownPreview)
+                            .text
+                            .contains("Seat 42")
+                    )
+                    assertEquals(
+                        source,
+                        activity.findViewById<TextView>(R.id.EnterBody).text.toString(),
+                    )
+                }
+                val provider = WidgetProvider()
+                provider.applyChapterChange(app, WidgetProvider.getChapterIntent(id, 1, 0, true))
+                assertTrue(preferences.foldedChapters(id, source.hashCode()).isEmpty())
+                provider.applyChapterChange(
+                    app,
+                    WidgetProvider.getChapterIntent(id, source.hashCode(), 0, true),
+                )
+                assertEquals(setOf(0), preferences.foldedChapters(id, source.hashCode()))
+                preferences.setMarkdownTocDepth(id, 2)
+                provider.applyChapterChange(app, WidgetProvider.getWidgetShowSectionIntent(id, 1))
+                assertTrue(preferences.foldedChapters(id, source.hashCode()).isEmpty())
+            }
+        } finally {
+            preferences.setChapterOptions(id, false, false)
+            preferences.resetMarkdownNavigation(listOf(id))
+            withContext(Dispatchers.IO) { database.getBaseNoteDao().delete(id) }
+        }
+    }
+
+    @Test
+    fun numberedContentsMatchInPreviewAndWidget() = runTest {
+        val source = "# Trip\n## Train\n### Seat\n# Hotel"
+        val note =
+            createBaseNote(body = source, timestamp = fixedTime.time)
+                .copy(format = NoteFormat.MARKDOWN)
+        val id = withContext(Dispatchers.IO) { database.getBaseNoteDao().insert(note) }
+        val entries = listOf("1) Trip", "1.1) Train", "2) Hotel")
+        try {
+            val intent =
+                Intent(context, EditNoteActivity::class.java).putExtra(EXTRA_SELECTED_BASE_NOTE, id)
+            ActivityScenario.launch<EditNoteActivity>(intent).use { scenario ->
+                val title = app.getString(R.string.table_of_contents)
+                waitUntilSucceeds {
+                    R.id.TableOfContents.byId()
+                        .check(matches(withText((listOf(title) + entries).joinToString("\n"))))
+                }
+                val factory =
+                    withContext(Dispatchers.IO) {
+                        WidgetFactory(app, id).apply { onDataSetChanged() }
+                    }
+                scenario.onActivity { activity ->
+                    val parent = activity.findViewById<ViewGroup>(R.id.ContentLayout)
+                    val labels =
+                        (1..3).map {
+                            factory
+                                .getViewAt(it)
+                                .apply(activity, parent)
+                                .findViewById<TextView>(R.id.Note)
+                                .text
+                                .toString()
+                        }
+                    assertEquals(entries, labels)
+                    assertEquals(
+                        "1) Trip",
+                        factory
+                            .getViewAt(4)
+                            .apply(activity, parent)
+                            .findViewById<TextView>(R.id.Note)
+                            .text
+                            .toString(),
+                    )
+                }
+                onView(isRoot())
+                    .captureRoboImage("ScreenshotTests/markdownNote/numberedContents.png")
+                scenario.onActivity { activity ->
+                    clickNoteAction(activity, R.string.tap_for_more_options)
+                }
+                onView(withText(R.string.table_of_contents_settings))
+                    .inRoot(isDialog())
+                    .perform(click())
+                onView(withText(R.string.toc_main_headings)).inRoot(isDialog()).perform(click())
+                onView(withText(R.string.save)).inRoot(isDialog()).perform(click())
+                waitUntilSucceeds {
+                    R.id.TableOfContents.byId()
+                        .check(matches(withText("$title\n1) Trip\n2) Hotel")))
+                }
+                R.id.MarkdownPreview.byId()
+                    .check(matches(withText("▾1) Trip\n▾Train\nSeat\n2) Hotel")))
+                assertEquals(1, preferences.getMarkdownTocDepth(id))
+                withContext(Dispatchers.IO) { factory.onDataSetChanged() }
+                scenario.onActivity { activity ->
+                    val parent = activity.findViewById<ViewGroup>(R.id.ContentLayout)
+                    val second = factory.getViewAt(2).apply(activity, parent)
+                    assertEquals(
+                        "2) Hotel",
+                        second.findViewById<TextView>(R.id.Note).text.toString(),
+                    )
+                }
+                scenario.onActivity { clickNoteAction(it, R.string.tap_for_more_options) }
+                onView(withText(R.string.table_of_contents_settings))
+                    .inRoot(isDialog())
+                    .perform(click())
+                onView(withText(R.string.off)).inRoot(isDialog()).perform(click())
+                onView(withText(R.string.save)).inRoot(isDialog()).perform(click())
+                waitUntilSucceeds {
+                    R.id.MarkdownPreview.byId()
+                        .check(matches(withText("▾Trip\n▾Train\nSeat\nHotel")))
+                    R.id.FloatingContents.byId().check(matches(isDisplayed()))
+                }
+                assertEquals(0, preferences.getMarkdownTocDepth(id))
+                withContext(Dispatchers.IO) { factory.onDataSetChanged() }
+                assertEquals(4, factory.count)
+                scenario.onActivity { activity ->
+                    val parent = activity.findViewById<ViewGroup>(R.id.ContentLayout)
+                    val first = factory.getViewAt(0).apply(activity, parent)
+                    assertEquals("Trip", first.findViewById<TextView>(R.id.Note).text.toString())
+                }
+            }
+        } finally {
+            preferences.resetMarkdownNavigation(listOf(id))
+            withContext(Dispatchers.IO) { database.getBaseNoteDao().delete(id) }
+        }
+    }
+
+    @Test
     fun markdownNoteUsesTheSavedFormatAndRendersUntilEditing() = runTest {
         val source = "# A heading\n**Body**"
         val noteId =
@@ -168,7 +521,7 @@ class ScreenshotTests {
                         createBaseNote(title = "Example", body = source, timestamp = fixedTime.time)
                     )
             }
-        preferences.newNotesUseMarkdown.save(true)
+        assertTrue(preferences.newNotesUseMarkdown.value)
         val initialNotesView = preferences.notesView.value
         try {
             val intent =
@@ -192,11 +545,13 @@ class ScreenshotTests {
                 }
                 waitUntilSucceeds {
                     R.id.MarkdownPreview.byId().check(matches(isDisplayed()))
-                    R.id.MarkdownPreview.byId().check(matches(withText("A heading\nBody")))
+                    R.id.MarkdownPreview.byId().check(matches(withText("▾1) A heading\nBody")))
                 }
                 onView(isRoot()).captureRoboImage("ScreenshotTests/markdownNote/preview.png")
                 scenario.onActivity { activity ->
-                    assertFalse(activity.findViewById<View>(R.id.ContentLayout).performClick())
+                    // The layout handles clicks, but only a tap below the preview opens the editor.
+                    assertTrue(activity.findViewById<View>(R.id.ContentLayout).performClick())
+                    assertEquals(View.GONE, activity.findViewById<View>(R.id.EnterBody).visibility)
                     assertEquals(
                         View.VISIBLE,
                         activity.findViewById<View>(R.id.MarkdownPreview).visibility,
@@ -212,6 +567,8 @@ class ScreenshotTests {
                 }
                 R.id.EnterBody.byId().check(matches(isDisplayed()))
                 R.id.EnterBody.byId().check(matches(withText(source)))
+                R.id.ChapterControls.byId(checkDisplayed = false)
+                    .check(matches(withEffectiveVisibility(Visibility.GONE)))
                 scenario.onActivity { activity ->
                     val insetsTarget = activity.findViewById<View>(R.id.main_content_layout)
                     ViewCompat.dispatchApplyWindowInsets(
@@ -221,7 +578,7 @@ class ScreenshotTests {
                 }
                 waitUntilSucceeds {
                     R.id.MarkdownPreview.byId().check(matches(isDisplayed()))
-                    R.id.MarkdownPreview.byId().check(matches(withText("A heading\nBody")))
+                    R.id.MarkdownPreview.byId().check(matches(withText("▾1) A heading\nBody")))
                 }
             }
             val saved = withContext(Dispatchers.IO) { database.getBaseNoteDao().get(noteId) }
@@ -233,7 +590,7 @@ class ScreenshotTests {
                 var openNote: Intent? = null
                 ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                     waitUntilSucceeds {
-                        R.id.Note.byId().check(matches(withText("A heading\nBody")))
+                        R.id.Note.byId().check(matches(withText("1) A heading\nBody")))
                     }
                     val screenshot = if (view == NotesView.GRID) "grid" else "overview"
                     onView(isRoot())
@@ -257,7 +614,8 @@ class ScreenshotTests {
                     assertEquals(noteId, intent.getLongExtra(EXTRA_SELECTED_BASE_NOTE, -1))
                     ActivityScenario.launch<EditNoteActivity>(intent).use {
                         waitUntilSucceeds {
-                            R.id.MarkdownPreview.byId().check(matches(withText("A heading\nBody")))
+                            R.id.MarkdownPreview.byId()
+                                .check(matches(withText("▾1) A heading\nBody")))
                             onView(withId(R.id.EnterBody))
                                 .check(matches(withEffectiveVisibility(Visibility.GONE)))
                         }
@@ -271,7 +629,6 @@ class ScreenshotTests {
             }
         } finally {
             preferences.notesView.save(initialNotesView)
-            preferences.newNotesUseMarkdown.save(false)
         }
     }
 
@@ -313,7 +670,9 @@ class ScreenshotTests {
                     R.id.MarkdownPreview.byId()
                         .check(
                             matches(
-                                withText("A heading\n\n$paragraph\n\n• First item\n– Nested item")
+                                withText(
+                                    "▾1) A heading\n\n$paragraph\n\n• First item\n– Nested item"
+                                )
                             )
                         )
                 }

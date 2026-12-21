@@ -12,7 +12,15 @@
     <string name="markdown_blank_line_height">Höhe von Leerzeilen in Markdown (%)</string>
     <string name="markdown_blank_line_height_description">Höhe von Leerzeilen in Markdown-Vorschau, Übersicht und Widget, relativ zu einer Textzeile. Bei 0 entfallen Leerzeilen.</string>
     <string name="table_of_contents">Inhalt</string>
-    <string name="show_table_of_contents">Inhaltsverzeichnis einblenden</string>
-    <string name="hide_table_of_contents">Inhaltsverzeichnis ausblenden</string>
+    <string name="table_of_contents_settings">Inhaltsverzeichnis</string>
+    <string name="collapsible_chapters">Kapitel in Notiz und Widget einklappen</string>
+    <string name="floating_contents">Schwebender Inhaltsverzeichnis-Button</string>
+    <string name="chapter_expand">%1$s ausklappen</string>
+    <string name="chapter_collapse">%1$s einklappen</string>
+    <string name="expand_all_chapters">Alle ausklappen</string>
+    <string name="collapse_all_chapters">Alle einklappen</string>
+    <string name="contents_depth">Verzeichnis am Notizanfang</string>
+    <string name="toc_main_headings">Nur Hauptkapitel</string>
+    <string name="toc_levels">%1$d Ebenen · %2$s)</string>
     <string name="widget_back_to_contents">↑ Zurück zum Inhalt</string>
 </resources>

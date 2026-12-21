@@ -75,6 +75,45 @@ class AdbNotesProviderTest {
     }
 
     @Test
+    fun navigationDefaultsApplyOnlyToMarkdownAndPreserveTheSource() =
+        runBlocking(Dispatchers.IO) {
+            ShadowBinder.setCallingUid(2000)
+            assertThrows(SecurityException::class.java) {
+                provider.call("markdownNavigation", "defaults", null)
+            }
+            preferences.adbAccess.save(true)
+            val dao = database.getBaseNoteDao()
+            val note =
+                createBaseNote(body = "# Trip\n## Train")
+                    .copy(format = NoteFormat.MARKDOWN, folder = Folder.ARCHIVED)
+            val id = dao.insert(note)
+            val textId = dao.insert(createBaseNote(body = "# literal"))
+            val original = dao.get(id)
+            try {
+                preferences.newNotesUseMarkdown.save(false)
+                preferences.setMarkdownTocDepth(id, 0)
+                preferences.setChapterOptions(id, false, false)
+                preferences.setMarkdownTocDepth(textId, 0)
+                val before = provider.call("markdownNavigation", null, null)
+                assertEquals(0, before.getInt("twoLevels"))
+                assertEquals(0, before.getInt("folding"))
+                assertEquals(0, before.getInt("floating"))
+                provider.call("markdownNavigation", "defaults", null)
+                val after = provider.call("markdownNavigation", null, null)
+                assertTrue(after.getBoolean("newNotesUseMarkdown"))
+                for (key in listOf("markdownNotes", "twoLevels", "folding", "floating")) {
+                    assertEquals(key, 1, after.getInt(key))
+                }
+                assertEquals(0, preferences.getMarkdownTocDepth(textId))
+                assertEquals(original, dao.get(id))
+            } finally {
+                preferences.resetMarkdownNavigation(listOf(id, textId))
+                dao.delete(id)
+                dao.delete(textId)
+            }
+        }
+
+    @Test
     fun backupRequiresShellOptInAnUnlockedAppAndReadMode() {
         ShadowBinder.setCallingUid(2000)
         assertThrows(SecurityException::class.java) { provider.openFile(backup, "r") }

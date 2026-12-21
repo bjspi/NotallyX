@@ -1,7 +1,9 @@
 package com.philkes.notallyx.presentation.view.note
 
 import android.text.Spanned
+import android.text.style.RelativeSizeSpan
 import android.text.style.URLSpan
+import com.philkes.notallyx.test.app
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -12,6 +14,60 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class MarkdownTocAndLinksTest {
+    @Test
+    fun previewKeepsLinksAndTranslatesWidgetAndEditorOffsetsAcrossHiddenChapters() {
+        val text =
+            renderMarkdown("🙂\n# Trip\nMissing\n## Train\nSeat\n# Hotel\n[Room](https://a.com)")
+        val chapters = text.markdownChapters(text.markdownHeadings())
+        val trip = text.indexOf("Trip")
+        val train = text.indexOf("Train")
+        val folded = setOf(trip, train)
+        val preview =
+            ChapterPreview(
+                app,
+                text,
+                text.markdownHeadings().tableOfContents(2),
+                chapters,
+                folded,
+            ) { _, collapsed ->
+                if (collapsed) "> " else "v "
+            }
+        assertEquals("🙂\n> 1) Trip\nv 2) Hotel\nRoom", preview.text.toString())
+        for (word in listOf("🙂", "Trip", "Hotel", "Room")) {
+            val offset = text.indexOf(word)
+            val visible = preview.text.indexOf(word)
+            assertEquals(visible, preview.visibleOffset(offset))
+            assertEquals(offset, preview.originalOffset(visible))
+        }
+        assertEquals(
+            "https://a.com",
+            preview.text.getSpans(0, preview.text.length, URLSpan::class.java).single().url,
+        )
+        assertEquals(emptySet<Int>(), chapters.revealedAt(train, folded, includeHeading = true))
+        assertEquals(setOf(train), chapters.revealedAt(train, folded, includeHeading = false))
+    }
+
+    @Test
+    fun onlyNumberVisibleTocLevelsEvenWithoutFoldingAndKeepHeadingSizesDistinct() {
+        val text = renderMarkdown("# Trip\n## Train\n### Seat\n## Flight\n# Hotel")
+        val headings = text.markdownHeadings()
+        val preview = ChapterPreview(app, text, headings.tableOfContents(2)).text
+        assertEquals("1) Trip\n1.1) Train\nSeat\n1.2) Flight\n2) Hotel", preview.toString())
+        fun size(word: String): Float {
+            val start = preview.indexOf(word)
+            return preview
+                .getSpans(start, start + word.length, RelativeSizeSpan::class.java)
+                .single()
+                .sizeChange
+        }
+        assertEquals(size("Trip"), size("1)"))
+        assertEquals(size("Train"), size("1.1)"))
+        assertTrue(size("Trip") >= 1.3f * size("Train"))
+        assertEquals(
+            text.toString(),
+            ChapterPreview(app, text, headings.tableOfContents(0)).text.toString(),
+        )
+    }
 
     @Test
     fun marksHeadingsWithTheirRenderedPosition() {
@@ -28,7 +84,23 @@ class MarkdownTocAndLinksTest {
     fun tableOfContentsKeepsTheTopTwoLevelsOfTheNote() {
         val headings = renderMarkdown("## A\n### B\n#### C\n## D").markdownHeadings()
 
-        assertEquals(listOf("A", "B", "D"), headings.tableOfContents().map { it.title })
+        assertTrue(headings.tableOfContents(0).isEmpty())
+        assertEquals(listOf("A", "D"), headings.tableOfContents(1).map { it.heading.title })
+        assertEquals(listOf("A", "B", "D"), headings.tableOfContents(2).map { it.heading.title })
+        assertEquals(
+            listOf("1", "1.1", "1.1.1", "2"),
+            headings.tableOfContents(3).map { it.number },
+        )
+    }
+
+    @Test
+    fun childNumbersRestartAfterEachChapterAndSkipMissingLevels() {
+        val headings = renderMarkdown("# A\n## B\n## C\n# D\n### E\n## F").markdownHeadings()
+        val entries = headings.tableOfContents(MAX_TOC_DEPTH)
+        assertEquals(listOf("1", "1.1", "1.2", "2", "2.1", "2.2"), entries.map { it.number })
+        assertEquals(listOf(0, 1, 1, 0, 1, 1), entries.map { it.indent })
+        val all = renderMarkdown("# A\n## B\n### C\n#### D\n##### E\n###### F").markdownHeadings()
+        assertEquals("1.1.1.1.1.1", all.tableOfContents(6).last().number)
     }
 
     @Test
