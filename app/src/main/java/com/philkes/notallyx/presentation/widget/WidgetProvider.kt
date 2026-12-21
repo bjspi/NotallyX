@@ -392,8 +392,18 @@ class WidgetProvider : AppWidgetProvider() {
             NoteShortcutWidgetProvider.updateWidgets(app, noteIds, locked)
             NewNoteWidgetProvider.updateWidgets(app)
             val updatableWidgets =
-                preferences.getUpdatableWidgets().filter { (id, noteId) ->
-                    noteIds == null || noteId in noteIds || openNotePickers.containsKey(id)
+                if (noteIds == null) {
+                    // Every widget, also those without a note. Android may have dropped their views
+                    // after an update, and Samsung does not reliably deliver the broadcasts to
+                    // redraw them, so this runs on each app start too, see NotallyXApplication.
+                    manager.getAppWidgetIds(ComponentName(app, WidgetProvider::class.java)).map { id
+                        ->
+                        id to preferences.getWidgetData(id)
+                    }
+                } else {
+                    preferences.getUpdatableWidgets().filter { (id, noteId) ->
+                        noteId in noteIds || openNotePickers.containsKey(id)
+                    }
                 }
 
             updatableWidgets.forEach { (id, noteId) ->
