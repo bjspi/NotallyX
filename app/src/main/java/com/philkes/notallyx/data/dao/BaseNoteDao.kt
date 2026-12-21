@@ -19,19 +19,36 @@ import com.philkes.notallyx.data.model.ListItem
 import com.philkes.notallyx.data.model.NoteFormat
 import com.philkes.notallyx.data.model.Reminder
 import com.philkes.notallyx.data.model.Type
+import com.philkes.notallyx.data.model.toText
 import com.philkes.notallyx.presentation.getQuantityString
 import com.philkes.notallyx.presentation.showToast
 import com.philkes.notallyx.utils.charLimit
 import com.philkes.notallyx.utils.log
-import com.philkes.notallyx.utils.uniqueCurrentMillis
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-/** Also keeps the checked timestamp in sync, which sorts checked entries by checked time. */
-private fun ListItem.setChecked(checked: Boolean) {
-    if (this.checked == checked) return
-    this.checked = checked
-    checkedTimestamp = if (checked) uniqueCurrentMillis() else null
+/** File names are local attachment identities. Matching titles and text alone lose voice notes. */
+internal fun BaseNoteDao.findDuplicateId(note: BaseNote): Long? {
+    fun content(value: BaseNote): String {
+        val raw = if (value.type == Type.NOTE) value.body else value.items.toText()
+        return raw.replace("\r\n", "\n")
+            .replace("\r", "\n")
+            .trim()
+            .replace("\n+".toRegex(), "\n")
+            .replace("[\t ]+".toRegex(), " ")
+    }
+    val matches = getByTitle(note.title)
+    if (matches.isEmpty()) return null
+    val target = content(note)
+    return matches
+        .firstOrNull {
+            it.type == note.type &&
+                it.audios == note.audios &&
+                it.images == note.images &&
+                it.files == note.files &&
+                content(it) == target
+        }
+        ?.id
 }
 
 data class NoteIdReminder(val id: Long, val reminders: List<Reminder>)
@@ -272,33 +289,6 @@ interface BaseNoteDao {
     // Truncate body at DB level without loading the row, to resolve oversized rows safely
     @Query("UPDATE BaseNote SET body = substr(body, 1, :limit) WHERE id = :id")
     suspend fun truncateBody(id: Long, limit: Int)
-
-    /**
-     * Both id and position can be invalid.
-     *
-     * Example of id being invalid - User adds a widget, then goes to Settings and clears app data.
-     * Now the widget refers to a list which doesn't exist.
-     *
-     * Example of position being invalid - User adds a widget, goes to Settings, clears app data and
-     * then imports a backup. Even if the backup contains the same list and it is inserted with the
-     * same id, it may not be of the safe size.
-     *
-     * In this case, an exception will be thrown. It is the caller's responsibility to handle it.
-     */
-    suspend fun updateChecked(id: Long, position: Int, checked: Boolean) {
-        val items =
-            requireNotNull(get(id), { "updateChecked: Note with id '$id' does not exist" }).items
-        items[position].setChecked(checked)
-        updateItems(id, items)
-    }
-
-    /** see [updateChecked] */
-    suspend fun updateChecked(id: Long, positions: List<Int>, checked: Boolean) {
-        val items =
-            requireNotNull(get(id), { "updateChecked: Note with id '$id' does not exist" }).items
-        positions.forEach { position -> items[position].setChecked(checked) }
-        updateItems(id, items)
-    }
 
     /**
      * Since we store the labels as a JSON Array, it is not possible to perform operations on it.

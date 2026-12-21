@@ -7,6 +7,7 @@ import androidx.core.net.toUri
 import com.philkes.notallyx.R
 import com.philkes.notallyx.data.NotallyDatabase
 import com.philkes.notallyx.data.dao.BaseNoteDao.Companion.MAX_BODY_CHAR_LENGTH
+import com.philkes.notallyx.data.dao.findDuplicateId
 import com.philkes.notallyx.data.imports.evernote.EvernoteImporter
 import com.philkes.notallyx.data.imports.google.GoogleKeepImporter
 import com.philkes.notallyx.data.imports.json.JsonImporter
@@ -16,7 +17,6 @@ import com.philkes.notallyx.data.model.Audio
 import com.philkes.notallyx.data.model.FileAttachment
 import com.philkes.notallyx.data.model.Label
 import com.philkes.notallyx.data.model.Type
-import com.philkes.notallyx.data.model.toText
 import com.philkes.notallyx.presentation.view.misc.Progress
 import com.philkes.notallyx.presentation.viewmodel.edit.NoteModel
 import com.philkes.notallyx.utils.MIME_TYPE_ZIP
@@ -83,7 +83,7 @@ class NotesImporter(private val app: Application, private val database: NotallyD
             var corruptedCount = 0
             val totalCandidates = notes.size
             notes.forEach { note ->
-                val dup = findDuplicateId(note)
+                val dup = dao.findDuplicateId(note)
                 if (dup == null) {
                     try {
                         if (note.type == Type.NOTE && note.body.length > MAX_BODY_CHAR_LENGTH) {
@@ -168,27 +168,6 @@ class NotesImporter(private val app: Application, private val database: NotallyD
     companion object {
         private const val TAG = "NotesImporter"
         const val IMPORT_CACHE_FOLDER = "imports"
-    }
-
-    private fun findDuplicateId(note: com.philkes.notallyx.data.model.BaseNote): Long? {
-        val dao = database.getBaseNoteDao()
-        val titleMatches = dao.getByTitle(note.title)
-        if (titleMatches.isEmpty()) return null
-        val target = normalizeContent(note)
-        return titleMatches
-            .firstOrNull { existing ->
-                existing.type == note.type && normalizeContent(existing) == target
-            }
-            ?.id
-    }
-
-    private fun normalizeContent(note: com.philkes.notallyx.data.model.BaseNote): String {
-        val raw = if (note.type == Type.NOTE) note.body else note.items.toText()
-        return raw.replace("\r\n", "\n")
-            .replace("\r", "\n")
-            .trim()
-            .replace("\n+".toRegex(), "\n")
-            .replace("[\t ]+".toRegex(), " ")
     }
 }
 

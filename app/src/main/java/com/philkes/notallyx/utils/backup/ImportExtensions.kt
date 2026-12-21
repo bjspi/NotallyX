@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
 import android.database.Cursor
-import android.database.sqlite.SQLiteBlobTooBigException
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
@@ -333,6 +332,26 @@ private fun Cursor.toLabel(): Label {
     return Label(value, order)
 }
 
+/** SQLite substr counts code points, not Kotlin's UTF-16 units. Keep each cursor row small. */
+private fun SQLiteDatabase.readRemainingBody(id: Long, first: String): String = buildString {
+    append(first)
+    var offset = MAX_BODY_CHAR_LENGTH + 1
+    while (true) {
+        val chunk =
+            rawQuery(
+                    "SELECT substr(body, ?, ?) FROM BaseNote WHERE id = ?",
+                    arrayOf(offset.toString(), MAX_BODY_CHAR_LENGTH.toString(), id.toString()),
+                )
+                .use {
+                    check(it.moveToFirst())
+                    it.getString(0)
+                }
+        append(chunk)
+        if (chunk.length < MAX_BODY_CHAR_LENGTH) break
+        offset += MAX_BODY_CHAR_LENGTH
+    }
+}
+
 private fun Cursor.toBaseNote(sourceDb: SQLiteDatabase): BaseNote {
     val typeTmp = getString(getColumnIndexOrThrow("type"))
     val folderTmp = getString(getColumnIndexOrThrow("folder"))
@@ -350,24 +369,9 @@ private fun Cursor.toBaseNote(sourceDb: SQLiteDatabase): BaseNote {
         }
     val labelsTmp = getString(getColumnIndexOrThrow("labels"))
     val id = getLong(getColumnIndexOrThrow("id"))
+    val first = getString(getColumnIndexOrThrow("body"))
     val body =
-        try {
-            getString(getColumnIndexOrThrow("body"))
-        } catch (_: SQLiteBlobTooBigException) {
-            // Fall back to truncated read from source DB to avoid cursor window overflow
-            val cursor =
-                sourceDb.rawQuery(
-                    "SELECT substr(body, 1, ?) AS body FROM BaseNote WHERE id = ?",
-                    arrayOf(
-                        com.philkes.notallyx.data.dao.BaseNoteDao.Companion.MAX_BODY_CHAR_LENGTH
-                            .toString(),
-                        id.toString(),
-                    ),
-                )
-            val value = if (cursor.moveToFirst()) cursor.getString(0) else ""
-            cursor.close()
-            value
-        }
+        if (first.length < MAX_BODY_CHAR_LENGTH) first else sourceDb.readRemainingBody(id, first)
     val spansTmp = getString(getColumnIndexOrThrow("spans"))
     val itemsTmp = getString(getColumnIndexOrThrow("items"))
 
@@ -392,7 +396,10 @@ private fun Cursor.toBaseNote(sourceDb: SQLiteDatabase): BaseNote {
     val folder = Folder.valueOfOrDefault(folderTmp)
 
     val labels = Converters.jsonToLabels(labelsTmp)
-    val spans = Converters.jsonToSpans(spansTmp).filter { it.isInsideBounds() }
+    val spans =
+        Converters.jsonToSpans(spansTmp).filter {
+            it.start >= 0 && it.start < it.end && it.end <= body.length
+        }
     val items = Converters.jsonToItems(itemsTmp)
 
     val imagesIndex = getColumnIndex("images")

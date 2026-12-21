@@ -15,7 +15,6 @@ import com.philkes.notallyx.data.model.createNoteUrl
 import com.philkes.notallyx.data.model.getNoteIdFromUrl
 import com.philkes.notallyx.data.model.getNoteTypeFromUrl
 import com.philkes.notallyx.data.model.isNoteUrl
-import com.philkes.notallyx.data.model.toText
 import com.philkes.notallyx.utils.NoteSplitUtils
 
 @Dao
@@ -59,7 +58,7 @@ abstract class CommonDao(private val database: NotallyDatabase) {
         var duplicates = 0
         baseNotes.forEach { note ->
             // Skip duplicates: same title and same content
-            val duplicateId = if (checkDuplicates) findDuplicateId(note) else null
+            val duplicateId = if (checkDuplicates) dao.findDuplicateId(note) else null
             if (duplicateId == null) {
                 if (note.type == Type.NOTE && note.body.length > MAX_BODY_CHAR_LENGTH) {
                     NoteSplitUtils.splitAndInsertForImport(note, dao)
@@ -102,12 +101,13 @@ abstract class CommonDao(private val database: NotallyDatabase) {
         val idMap = HashMap<Long, Long>(originalIds.size)
         // Keep all inserted note ids with their spans for remapping pass
         val insertedParts = ArrayList<Pair<Long, List<SpanRepresentation>>>()
+        val linkedParts = mutableSetOf<Long>()
         var corrupted = readCorrupted
         var insertedCount = 0
         var duplicates = 0
         for (i in baseNotes.indices) {
             val original = baseNotes[i]
-            val duplicateId = if (checkDuplicates) findDuplicateId(original) else null
+            val duplicateId = if (checkDuplicates) baseNoteDao.findDuplicateId(original) else null
             if (duplicateId != null) {
                 // Map the old id to the existing duplicate and do not insert
                 val oldId = originalIds.getOrNull(i)
@@ -136,13 +136,17 @@ abstract class CommonDao(private val database: NotallyDatabase) {
             val oldId = originalIds.getOrNull(i)
             if (oldId != null) idMap[oldId] = firstId
             insertedParts.addAll(parts)
+            // The splitter inserts the last part first. Every other part ends in a link
+            // created with the new database ID, which must not be remapped as a backup ID.
+            parts.drop(1).mapTo(linkedParts) { it.first }
             insertedCount++
         }
 
         // 2) Remap note links in spans for all inserted notes
         for ((noteId, spans) in insertedParts) {
             var changed = false
-            val updated = spans.map { span ->
+            val updated = spans.mapIndexed { index, span ->
+                if (index == spans.lastIndex && noteId in linkedParts) return@mapIndexed span
                 if (span.link && span.linkData?.isNoteUrl() == true) {
                     val url = span.linkData!!
                     val oldTargetId = url.getNoteIdFromUrl()
@@ -173,31 +177,5 @@ abstract class CommonDao(private val database: NotallyDatabase) {
             duplicates = duplicates,
             corruptedNotes = corrupted,
         )
-    }
-
-    /**
-     * Returns the id of an existing note that has the same title and the same textual content as
-     * [note], or null if none found. For text notes, compares the body. For list notes, compares
-     * the textual representation of items (including checked state and hierarchy).
-     */
-    private fun findDuplicateId(note: BaseNote): Long? {
-        val dao = database.getBaseNoteDao()
-        val titleMatches = dao.getByTitle(note.title)
-        if (titleMatches.isEmpty()) return null
-        val targetContent = normalizeContent(note)
-        return titleMatches
-            .firstOrNull { existing ->
-                existing.type == note.type && normalizeContent(existing) == targetContent
-            }
-            ?.id
-    }
-
-    private fun normalizeContent(note: BaseNote): String {
-        val raw = if (note.type == Type.NOTE) note.body else note.items.toText()
-        return raw.replace("\r\n", "\n")
-            .replace("\r", "\n")
-            .trim()
-            .replace("\n+".toRegex(), "\n")
-            .replace("[\t ]+".toRegex(), " ")
     }
 }

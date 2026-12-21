@@ -71,7 +71,15 @@ object NoteSplitUtils {
                 result.add(Pair(finalBody, finalSpans))
                 break
             }
-            val chunkLen = allowedWithLink.coerceAtLeast(0)
+            var chunkLen = allowedWithLink
+            require(chunkLen > 1)
+            if (
+                Character.isSurrogatePair(
+                    body[startIndex + chunkLen - 1],
+                    body[startIndex + chunkLen],
+                )
+            )
+                chunkLen--
             val chunkBody = body.substring(startIndex, startIndex + chunkLen)
             val chunkSpans = sliceSpans(spans, startIndex, startIndex + chunkLen, -startIndex)
             result.add(Pair(chunkBody, chunkSpans))
@@ -124,6 +132,10 @@ object NoteSplitUtils {
                     body = body,
                     spans = spans,
                     items = emptyList(),
+                    images = if (i == 0) original.images else emptyList(),
+                    files = if (i == 0) original.files else emptyList(),
+                    audios = if (i == 0) original.audios else emptyList(),
+                    reminders = if (i == 0) original.reminders else emptyList(),
                 )
             val newId = dao.insert(toInsert)
             inserted.add(Pair(newId, spans))
