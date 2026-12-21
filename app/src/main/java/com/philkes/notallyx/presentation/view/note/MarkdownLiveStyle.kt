@@ -11,6 +11,7 @@ import android.text.style.CharacterStyle
 import android.text.style.LeadingMarginSpan
 import android.text.style.MetricAffectingSpan
 import android.text.style.ReplacementSpan
+import android.text.style.UpdateLayout
 import com.philkes.notallyx.presentation.dp
 import org.commonmark.ext.gfm.strikethrough.Strikethrough
 import org.commonmark.ext.gfm.strikethrough.StrikethroughExtension
@@ -302,7 +303,8 @@ private class LiveLinkSpan : CharacterStyle(), MarkdownLiveSpan {
 }
 
 /** The quote stripe of the rendered preview: inset from the edge and close to the text. */
-private class LiveQuoteSpan : LeadingMarginSpan, MarkdownLiveSpan {
+// UpdateLayout: adding or removing it changes line widths, so the text has to wrap anew
+private class LiveQuoteSpan : LeadingMarginSpan, UpdateLayout, MarkdownLiveSpan {
     override fun getLeadingMargin(first: Boolean) = QUOTE_INSET + QUOTE_STRIPE + QUOTE_GAP
 
     override fun drawLeadingMargin(

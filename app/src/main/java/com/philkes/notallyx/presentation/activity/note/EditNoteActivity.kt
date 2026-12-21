@@ -5,11 +5,13 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
+import android.text.Editable
 import android.text.Spannable
 import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextPaint
+import android.text.TextWatcher
 import android.text.style.ClickableSpan
 import android.text.style.LeadingMarginSpan
 import android.text.style.StyleSpan
@@ -551,6 +553,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         preferences.markdownLiveEditing.save(!preferences.markdownLiveEditing.value)
         updateBottomActions(preferences.editNoteActivityBottomAction.value)
         scheduleLiveStyle()
+        binding.EnterBody.post { relayoutBody() }
     }
 
     override fun updateBottomActions(bottomAction: EditAction) {
@@ -961,6 +964,66 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
      * Shows the inline images in the editor, in place of their markers. This also holds for the
      * Markdown source, as a marker is nothing to edit by hand.
      */
+    private var imageDeletionWatched = false
+
+    /**
+     * Deleting part of an image deletes all of it. Its marker is hidden behind the image, so a
+     * backspace would otherwise leave a broken rest of it in the text.
+     */
+    private inner class WholeImageDeletion : TextWatcher {
+        private var rest: IntRange? = null
+        private var removing = false
+
+        override fun beforeTextChanged(text: CharSequence, start: Int, count: Int, after: Int) {
+            rest = null
+            if (removing || count == 0 || after != 0 || text !is Spanned) return
+            val end = start + count
+            val image =
+                text.getSpans(start, end, InlineImageSpan::class.java).firstOrNull {
+                    val spanStart = text.getSpanStart(it)
+                    val spanEnd = text.getSpanEnd(it)
+                    // Only a partial deletion, a whole one leaves nothing behind
+                    spanStart < end && spanEnd > start && (spanStart < start || spanEnd > end)
+                } ?: return
+            val spanStart = text.getSpanStart(image)
+            val spanEnd = text.getSpanEnd(image)
+            val overlap = minOf(spanEnd, end) - maxOf(spanStart, start)
+            val from = minOf(spanStart, start)
+            rest = from until from + (spanEnd - spanStart - overlap)
+        }
+
+        override fun onTextChanged(text: CharSequence, start: Int, before: Int, count: Int) {}
+
+        override fun afterTextChanged(text: Editable) {
+            val rest = rest ?: return
+            this.rest = null
+            if (rest.last >= text.length) return
+            binding.EnterBody.post {
+                val current = binding.EnterBody.text ?: return@post
+                if (rest.last >= current.length) return@post
+                // Only if it is still the rest of a marker, the text may have changed meanwhile
+                val piece = current.substring(rest.first, rest.last + 1)
+                if (!piece.contains("img:") && !piece.startsWith("![") && !piece.endsWith(")")) {
+                    return@post
+                }
+                removing = true
+                try {
+                    current.delete(rest.first, rest.last + 1)
+                } finally {
+                    removing = false
+                }
+            }
+        }
+    }
+
+    /**
+     * Lays out the whole body anew. Android keeps drawing stale lines when an image or a styled
+     * line changes height without a text change, so they overlap.
+     */
+    private fun relayoutBody() {
+        binding.EnterBody.apply { breakStrategy = breakStrategy }
+    }
+
     private fun refreshInlineImages() {
         val text = binding.EnterBody.text ?: return
         val existing = text.getSpans(0, text.length, InlineImageSpan::class.java)
@@ -971,9 +1034,14 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                 getSpanEnd(span) == image.end &&
                 span.image.name == image.name &&
                 span.image.widthPercent == image.widthPercent
+        var removed = false
         existing.forEach { span ->
-            if (markers.none { text.matches(span, it) }) text.removeSpan(span)
+            if (markers.none { text.matches(span, it) }) {
+                text.removeSpan(span)
+                removed = true
+            }
         }
+        if (removed) relayoutBody()
         val missing = markers.filter { image ->
             text.getSpans(image.start, image.end, InlineImageSpan::class.java).none {
                 text.matches(it, image)
@@ -1004,6 +1072,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                     }
                 }
                 .forEach { current.setImage(it) }
+            relayoutBody()
         }
     }
 
@@ -1340,6 +1409,10 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     }
 
     private fun setupEditor() {
+        if (!imageDeletionWatched) {
+            imageDeletionWatched = true
+            binding.EnterBody.addTextChangedListener(WholeImageDeletion())
+        }
         binding.MarkdownPreview.apply {
             setTextIsSelectable(!canEdit)
             // Set after the selectable state, which replaces the movement method
