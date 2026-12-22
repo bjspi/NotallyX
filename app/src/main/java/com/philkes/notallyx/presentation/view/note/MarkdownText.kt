@@ -141,8 +141,15 @@ internal fun BaseNote.renderedBody(blankLineScale: Float = 1f): CharSequence =
     if (format == NoteFormat.MARKDOWN) renderMarkdown(body, blankLineScale)
     else body.applySpans(spans)
 
-/** @param blankLineScale height of blank lines relative to a regular text line, 0 hides them */
-internal fun renderMarkdown(body: String, blankLineScale: Float = 1f): CharSequence {
+/**
+ * @param blankLineScale height of blank lines relative to a regular text line, 0 hides them
+ * @param leadingBlankLines whether to keep blank lines at the start, as the editor shows them
+ */
+internal fun renderMarkdown(
+    body: String,
+    blankLineScale: Float = 1f,
+    leadingBlankLines: Boolean = false,
+): CharSequence {
     val html = markdownRenderer.render(markdownParser.parse(body))
     var itemStart = 0
     val quoteStarts = ArrayDeque<Int>()
@@ -166,18 +173,7 @@ internal fun renderMarkdown(body: String, blankLineScale: Float = 1f): CharSeque
             }
             when (tag) {
                 BLANK_LINE_TAG -> {
-                    if (!opening && blankLineScale > 0f) {
-                        val start = text.length
-                        text.append('\n')
-                        if (blankLineScale != 1f) {
-                            text.setSpan(
-                                RelativeSizeSpan(blankLineScale),
-                                start,
-                                text.length,
-                                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-                            )
-                        }
-                    }
+                    if (!opening && blankLineScale > 0f) text.appendBlankLine(blankLineScale)
                     return@fromHtml
                 }
                 CODE_TAG -> {
@@ -249,7 +245,21 @@ internal fun renderMarkdown(body: String, blankLineScale: Float = 1f): CharSeque
                 )
             }
         }
-    return SpannableStringBuilder(rendered).apply { linkBareUrls(codeRanges) }.trimEnd('\n')
+    val text = SpannableStringBuilder(rendered).apply { linkBareUrls(codeRanges) }.trimEnd('\n')
+    if (!leadingBlankLines || blankLineScale <= 0f || text.isEmpty()) return text
+    // HtmlCompat drops line breaks at the start
+    val blankLines = body.lineSequence().takeWhile { it.isBlank() }.count()
+    if (blankLines == 0) return text
+    return SpannableStringBuilder()
+        .apply { repeat(blankLines) { appendBlankLine(blankLineScale) } }
+        .append(text)
+}
+
+private fun Editable.appendBlankLine(scale: Float) {
+    val start = length
+    append('\n')
+    if (scale != 1f)
+        setSpan(RelativeSizeSpan(scale), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
 }
 
 /** A block of the note: its range in the rendering and in the Markdown source. */

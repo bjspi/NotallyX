@@ -118,6 +118,9 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     private var markdownPreviewJob: Job? = null
     private var markdownPreviewSource: String? = null
     private var renderedMarkdown: CharSequence = ""
+
+    /** Blank lines at the start, which only the note shows: saved and widget offsets lack them. */
+    private var leadingLines = 0
     private var headings = emptyList<MarkdownHeading>()
     private var chapters = emptyList<MarkdownChapter>()
     private var folded = emptySet<Int>()
@@ -565,8 +568,9 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
 
     /** Widget offsets refer to the displayed text, including any Markdown rendering. */
     private fun scrollToWidgetRow() {
-        val original = pendingWidgetOffset ?: return
+        val widgetOffset = pendingWidgetOffset ?: return
         pendingWidgetOffset = null
+        val original = if (isMarkdown) widgetOffset + leadingLines else widgetOffset
         if (isMarkdown) revealChapter(original, includeHeading = false)
         val offset =
             if (isMarkdown) chapterPreview?.visibleOffset(original) ?: original else original
@@ -762,7 +766,11 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     }
 
     private fun savedFolds() =
-        preferences.foldedChapters(notallyModel.id, markdownPreviewSource.hashCode())
+        preferences.foldedChapters(notallyModel.id, markdownPreviewSource.hashCode()).mapTo(
+            HashSet()
+        ) {
+            it + leadingLines
+        }
 
     private fun displayChapters() {
         folded = savedFolds()
@@ -850,7 +858,11 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     private fun saveFolds(next: Set<Int>) {
         if (folded == next) return
         val id = notallyModel.id
-        preferences.setFoldedChapters(id, markdownPreviewSource.hashCode(), next)
+        preferences.setFoldedChapters(
+            id,
+            markdownPreviewSource.hashCode(),
+            next.mapTo(HashSet()) { it - leadingLines },
+        )
         displayChapters()
         WidgetProvider.sendBroadcast(this, longArrayOf(id))
     }
@@ -1027,7 +1039,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                         val text =
                             InlineImages.render(
                                 this@EditNoteActivity,
-                                renderMarkdown(source, blankLineScale),
+                                renderMarkdown(source, blankLineScale, leadingBlankLines = true),
                                 imageWidth,
                             )
                         val titles = text.markdownHeadings()
@@ -1036,6 +1048,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                 markdownPreviewSource = source
                 markdownPreviewScale = blankLineScale
                 renderedMarkdown = rendered
+                leadingLines = rendered.takeWhile { it == '\n' }.length
                 headings = titles
                 chapters = sections
                 searchResultIndices = emptyList()

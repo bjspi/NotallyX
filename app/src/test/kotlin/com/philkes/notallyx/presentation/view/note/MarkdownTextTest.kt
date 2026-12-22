@@ -34,6 +34,17 @@ class MarkdownTextTest {
     }
 
     @Test
+    fun keepsLeadingBlankLinesOnlyWhereTheEditorShowsThem() {
+        val source = "\n\n# Title\n\nText"
+        assertEquals("Title\n\nText", renderMarkdown(source).toString())
+        val rendered = renderMarkdown(source, 0.5f, leadingBlankLines = true)
+        assertEquals("\n\nTitle\n\nText", rendered.toString())
+        assertEquals(source.indexOf("Title"), markdownSourceOffset(rendered, source, 2))
+        assertEquals(2, rendered.markdownHeadings().single().start)
+        assertEquals("\nText", renderMarkdown("\nText", 0.5f, leadingBlankLines = true).toString())
+    }
+
+    @Test
     fun scalesBlankLinesAndHidesThemAtZero() {
         val source = "First\n\nSecond"
 
