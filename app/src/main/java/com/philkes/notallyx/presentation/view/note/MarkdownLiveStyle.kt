@@ -28,8 +28,10 @@ import org.commonmark.node.Emphasis
 import org.commonmark.node.FencedCodeBlock
 import org.commonmark.node.Heading
 import org.commonmark.node.Link
+import org.commonmark.node.ListBlock
 import org.commonmark.node.ListItem
 import org.commonmark.node.Node
+import org.commonmark.node.Paragraph
 import org.commonmark.node.StrongEmphasis
 import org.commonmark.parser.IncludeSourceSpans
 import org.commonmark.parser.Parser
@@ -51,21 +53,22 @@ enum class LiveKind {
     QUOTE,
     /** A list marker shown as a bullet. */
     BULLET,
+    /** The lines of a list item, wrapped below its text. */
+    LIST_ITEM,
     TASK_OPEN,
     TASK_DONE,
     /** A blank line, shown as low as in the preview. */
     BLANK,
 }
 
-/** @param level heading level for [LiveKind.HEADING] */
+/** @param level heading level for [LiveKind.HEADING], nesting depth for list items and bullets */
 data class LiveRange(val start: Int, val end: Int, val kind: LiveKind, val level: Int = 0) {
-    /** Whether this only shows while the cursor is elsewhere, as it replaces the source. */
+    /**
+     * Whether this only shows while the cursor is elsewhere, as it replaces the source. A bullet
+     * stays, it stands for a single character.
+     */
     val replacesSource
-        get() =
-            kind == LiveKind.HIDE ||
-                kind == LiveKind.BULLET ||
-                kind == LiveKind.TASK_OPEN ||
-                kind == LiveKind.TASK_DONE
+        get() = kind == LiveKind.HIDE || kind == LiveKind.TASK_OPEN || kind == LiveKind.TASK_DONE
 }
 
 private val liveParser =
@@ -190,6 +193,19 @@ fun markdownLiveRanges(source: String): List<LiveRange> {
 
                 override fun visit(item: ListItem) {
                     val start = item.start
+                    val depth =
+                        generateSequence(item.parent) { it.parent }.count { it is ListBlock } - 1
+                    val lines = (item.firstChild as? Paragraph)?.sourceSpans.orEmpty()
+                    if (start != null && lines.isNotEmpty()) {
+                        val last = lines.last().let { it.inputIndex + it.length }
+                        add(lineStart(start), lineEnd(last), LiveKind.LIST_ITEM, depth)
+                        // The margin takes the place of the spaces in front of each line
+                        (listOf(start) + lines.drop(1).map { it.inputIndex }).forEach { text ->
+                            val line = lineStart(text)
+                            if (source.substring(line, text).isBlank())
+                                add(line, text, LiveKind.HIDE)
+                        }
+                    }
                     if (start != null && item.parent is BulletList && source[start] in "-*+") {
                         val task = TASK.find(source.substring(start, lineEnd(start)))
                         when {
@@ -197,7 +213,7 @@ fun markdownLiveRanges(source: String): List<LiveRange> {
                                 add(start, start + task.value.length, LiveKind.TASK_OPEN)
                             task != null ->
                                 add(start, start + task.value.length, LiveKind.TASK_DONE)
-                            else -> add(start, start + 1, LiveKind.BULLET)
+                            else -> add(start, start + 1, LiveKind.BULLET, depth)
                         }
                     }
                     visitChildren(item)
@@ -367,6 +383,12 @@ private class LiveQuoteSpan : LeadingMarginSpan, UpdateLayout, MarkdownLiveSpan 
     }
 }
 
+/**
+ * The margins of a list item in the rendered preview, so that its text wraps at the same places.
+ */
+private class LiveListItemSpan(depth: Int) :
+    LeadingMarginSpan.Standard(depth * 16.dp, (depth + 1) * 16.dp), UpdateLayout, MarkdownLiveSpan
+
 private const val QUOTE_COLOR = 0x80888888.toInt()
 private val QUOTE_INSET = 6.dp
 private val QUOTE_STRIPE = 3.dp
@@ -435,7 +457,8 @@ fun applyMarkdownLiveStyle(
                 LiveKind.CODE -> LiveMonospaceSpan()
                 LiveKind.LINK -> LiveLinkSpan()
                 LiveKind.QUOTE -> LiveQuoteSpan()
-                LiveKind.BULLET -> LiveSymbolSpan("•")
+                LiveKind.BULLET -> LiveSymbolSpan(if (range.level == 0) "•" else "–")
+                LiveKind.LIST_ITEM -> LiveListItemSpan(range.level)
                 LiveKind.TASK_OPEN -> LiveSymbolSpan("☐ ")
                 LiveKind.TASK_DONE -> LiveSymbolSpan("☑ ")
                 LiveKind.BLANK ->

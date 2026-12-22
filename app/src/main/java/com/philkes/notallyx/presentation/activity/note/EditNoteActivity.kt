@@ -154,6 +154,9 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             binding.MarkdownPreview.lineSpacingExtra,
             binding.MarkdownPreview.lineSpacingMultiplier,
         )
+        // Input fields break lines in a simpler way, use it for both to wrap at the same words
+        binding.MarkdownPreview.breakStrategy = binding.EnterBody.breakStrategy
+        binding.MarkdownPreview.hyphenationFrequency = binding.EnterBody.hyphenationFrequency
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             // Input fields otherwise raise every line to a minimum, also the low blank lines
             binding.EnterBody.isLocalePreferredLineHeightForMinimumUsed = false
@@ -1048,7 +1051,11 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             }
         } else if (visibilityChanged) {
             markdownPreviewJob?.cancel()
-            binding.ChapterControls.isVisible = false
+            // They stay in their place, vanishing buttons would make the toolbar restless
+            if (isMarkdown) {
+                binding.ExpandChapters.isEnabled = false
+                binding.CollapseChapters.isEnabled = false
+            } else binding.ChapterControls.isVisible = false
             // The table of contents stays above the editor, so the text below does not move up
             if (isMarkdown) binding.FloatingContents.isVisible = false else updateTableOfContents()
             if (isInSearchMode()) updateSearchResults(search.query)

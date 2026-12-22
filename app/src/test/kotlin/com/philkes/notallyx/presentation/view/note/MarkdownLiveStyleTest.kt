@@ -75,17 +75,45 @@ class MarkdownLiveStyleTest {
         assertTrue("Blank lines are lower", preview[1] < preview[2])
     }
 
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun listItemsWrapLikeInThePreview() {
+        val words = "ein langer Punkt mit vielen Worten der mehrmals umbricht "
+        val source =
+            "- $words\n- $words$words\n  - $words\n    - $words\n\n1. $words\n2. kurz\n\nEnde"
+        val editor = SpannableStringBuilder(source)
+        applyMarkdownLiveStyle(editor, markdownLiveRanges(source), source.length, source.length)
+        val rendered = renderMarkdown(source)
+        for (width in 300..900 step 50) {
+            assertEquals("Width $width", wrapped(rendered, width), wrapped(editor, width))
+        }
+    }
+
+    /** The first word of each line, without markers and indentation. */
+    private fun wrapped(text: CharSequence, width: Int): List<String> {
+        val layout = layout(text, width)
+        return (0 until layout.lineCount).map { line ->
+            text
+                .substring(layout.getLineStart(line), layout.getLineEnd(line))
+                .trimStart(' ', '-', '•', '–')
+                .trim()
+        }
+    }
+
     private fun lineHeights(text: CharSequence): List<Int> {
+        val layout = layout(text, 2000)
+        return (0 until layout.lineCount).map { layout.getLineBottom(it) - layout.getLineTop(it) }
+    }
+
+    private fun layout(text: CharSequence, width: Int): StaticLayout {
         val paint =
             TextPaint().apply {
                 textSize = 40f
                 typeface = Typeface.SANS_SERIF
             }
-        val layout =
-            StaticLayout.Builder.obtain(text, 0, text.length, paint, 2000)
-                .setUseLineSpacingFromFallbacks(true)
-                .build()
-        return (0 until layout.lineCount).map { layout.getLineBottom(it) - layout.getLineTop(it) }
+        return StaticLayout.Builder.obtain(text, 0, text.length, paint, width)
+            .setUseLineSpacingFromFallbacks(true)
+            .build()
     }
 
     @Test
