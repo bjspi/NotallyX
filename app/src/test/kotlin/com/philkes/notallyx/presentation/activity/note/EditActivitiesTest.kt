@@ -1,6 +1,7 @@
 package com.philkes.notallyx.presentation.activity.note
 
 import android.content.Intent
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
@@ -13,12 +14,12 @@ import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.NoteFormat
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.presentation.activity.note.EditActivity.Companion.EXTRA_SELECTED_BASE_NOTE
+import com.philkes.notallyx.presentation.hideKeyboard
 import com.philkes.notallyx.presentation.viewmodel.preference.EditAction
 import com.philkes.notallyx.test.FakeAndroidKeyStore
 import com.philkes.notallyx.test.context
 import com.philkes.notallyx.test.createListItem
 import com.philkes.notallyx.test.database
-import com.philkes.notallyx.test.preferences
 import com.philkes.notallyx.test.waitUntil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -27,6 +28,7 @@ import org.junit.Assert.assertFalse
 import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.SQLiteMode
 import org.robolectric.shadows.ShadowLooper
@@ -110,7 +112,6 @@ class EditActivitiesTest {
             insert(
                 createBaseNote(title = "T", body = "# A\n**b**").copy(format = NoteFormat.MARKDOWN)
             )
-        preferences.markdownLiveEditing.save(true)
         launch<EditNoteActivity>(id).use { scenario ->
             waitFor(scenario) { it.binding.MarkdownPreview.text.isNotEmpty() }
             assertToggle(scenario, R.string.edit)
@@ -118,7 +119,7 @@ class EditActivitiesTest {
 
             assertToggle(scenario, R.string.markdown_source) { it.binding.EnterBody.isVisible }
             assertToggle(scenario, R.string.read_only) { !it.binding.EnterBody.isVisible }
-            assertToggle(scenario, R.string.edit) { it.binding.EnterBody.isVisible }
+            assertToggle(scenario, R.string.edit) { it.binding.MarkdownPreview.isVisible }
             scenario.onActivity { assertEquals("# A\n**b**", it.notallyModel.body.toString()) }
         }
     }
@@ -141,17 +142,24 @@ class EditActivitiesTest {
         shown: ((EditNoteActivity) -> Boolean)? = null,
     ) {
         if (shown != null) {
-            scenario.onActivity { it.binding.BottomAppBarRight.getChildAt(0).performClick() }
+            scenario.onActivity {
+                // Only a tap into the text may open the keyboard again
+                it.hideKeyboard(it.binding.EnterBody)
+                it.binding.BottomAppBarRight.getChildAt(0).performClick()
+            }
             waitFor(scenario, shown)
         }
         ShadowLooper.idleMainLooper()
         scenario.onActivity {
+            if (shown != null) assertFalse(it.keyboard().isSoftInputVisible)
             val buttons = it.binding.BottomAppBarRight
             // The toggle and the menu, no second mode button
             assertEquals(2, buttons.childCount)
             assertEquals(it.getString(current), buttons.getChildAt(0).contentDescription)
         }
     }
+
+    private fun EditActivity.keyboard() = shadowOf(getSystemService(InputMethodManager::class.java))
 
     private fun EditListActivity.itemField(): EditText? =
         binding.MainListView.findViewHolderForAdapterPosition(0)

@@ -127,12 +127,15 @@ open class NoteModel(
                 format == NoteFormat.MARKDOWN &&
                 viewMode.value == NoteViewMode.EDIT
 
+    /** Markdown opens in its rendered look, the source is shown only until the note is closed. */
+    var showSource = false
+
     val isEditingSource: Boolean
-        get() = isEditingMarkdown && !preferences.markdownLiveEditing.value
+        get() = isEditingMarkdown && showSource
 
     /** Whether the view mode toggle leads to the Markdown source next. */
     val sourceIsNext: Boolean
-        get() = isEditingMarkdown && preferences.markdownLiveEditing.value
+        get() = isEditingMarkdown && !showSource
 
     fun toggleViewMode(): NoteViewMode {
         val newMode =

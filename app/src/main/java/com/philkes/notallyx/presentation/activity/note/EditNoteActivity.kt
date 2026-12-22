@@ -177,7 +177,8 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         super.toggleCanEdit(mode)
         textFormatMenu.isVisible = canFormatText
         when {
-            mode == NoteViewMode.EDIT && !isMarkdown -> showKeyboard(binding.EnterBody)
+            mode == NoteViewMode.EDIT && !isMarkdown ->
+                if (!viewModeToggled) showKeyboard(binding.EnterBody)
             mode == NoteViewMode.EDIT -> Unit
             binding.EnterBody.isFocused -> hideKeyboard(binding.EnterBody)
         }
@@ -185,10 +186,6 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         binding.EnterBody.setCanEdit(mode == NoteViewMode.EDIT)
         setupEditor()
         updateMarkdownPreview()
-        startEditingAt?.let { (offset, y) ->
-            startEditingAt = null
-            startBodyEditing(offset, y)
-        }
     }
 
     override fun onKeyboardVisibilityChanged(visible: Boolean) {
@@ -397,8 +394,10 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         if (!editingMarkdown) return
         lastSourceCursor = binding.EnterBody.selectionStart.takeIf { it >= 0 }
         releaseLine()
-        previewAnchor = visibleBodyLine(lastSourceCursor)
         editingMarkdown = false
+        // The source stays when the keyboard closes
+        if (notallyModel.isEditingSource) return
+        previewAnchor = visibleBodyLine(lastSourceCursor)
         updateMarkdownPreview()
     }
 
@@ -581,7 +580,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     }
 
     private val liveEditing: Boolean
-        get() = isMarkdown && preferences.markdownLiveEditing.value
+        get() = isMarkdown && !notallyModel.isEditingSource
 
     private var liveRanges: Pair<String, List<LiveRange>>? = null
     private val liveStyleRunnable = Runnable { applyLiveStyle() }
@@ -631,29 +630,27 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
      */
     override fun toggleViewMode() {
         when {
-            !isMarkdown -> super.toggleViewMode()
-            !canEdit -> {
-                setLiveEditing(true)
-                startEditingAt = visiblePreviewLine()
+            notallyModel.sourceIsNext -> showSource()
+            notallyModel.isEditingSource -> {
+                lastSourceCursor = binding.EnterBody.selectionStart.takeIf { it >= 0 }
+                releaseLine()
+                previewAnchor = visibleBodyLine(lastSourceCursor)
+                editingMarkdown = false
                 super.toggleViewMode()
-            }
-            liveEditing -> {
-                setLiveEditing(false)
-                if (!editingMarkdown) {
-                    visiblePreviewLine().let { startBodyEditing(it?.first, it?.second) }
-                }
+                notallyModel.showSource = false
             }
             else -> super.toggleViewMode()
         }
     }
 
-    /** Where editing starts once [toggleCanEdit] made the note editable. */
-    private var startEditingAt: Pair<Int, Int>? = null
-
-    private fun setLiveEditing(live: Boolean) {
-        preferences.markdownLiveEditing.save(live)
+    private fun showSource() {
+        val line = if (editingMarkdown) null else visiblePreviewLine()
+        notallyModel.showSource = true
         updateToggleViewMode()
-        scheduleLiveStyle()
+        updateMarkdownPreview()
+        binding.EnterBody.removeCallbacks(liveStyleRunnable)
+        applyLiveStyle()
+        line?.let { (offset, y) -> holdCursorLine(offset, y) }
         binding.EnterBody.post { relayoutBody() }
     }
 
@@ -909,6 +906,13 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     }
 
     private fun scrollToPreviewOffset(offset: Int) {
+        if (notallyModel.isEditingSource) {
+            val source = notallyModel.body.toString()
+            val heading = markdownSourceOffset(renderedMarkdown, source, offset)
+            releaseLine()
+            keepLineAt(binding.EnterBody, heading, 0)
+            return
+        }
         if (editingMarkdown) {
             hideKeyboard(binding.EnterBody)
             stopMarkdownEditing()
@@ -970,7 +974,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             }
 
     private fun updateMarkdownPreview() {
-        val showPreview = isMarkdown && !editingMarkdown
+        val showPreview = isMarkdown && !editingMarkdown && !notallyModel.isEditingSource
         val visibilityChanged = binding.MarkdownPreview.isVisible != showPreview
         fun swapViews() {
             binding.EnterBody.isVisible = !showPreview
@@ -1475,7 +1479,10 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     override fun insertInlineImages(images: List<FileAttachment>) {
         if (images.isEmpty()) return
         // Opening the menu ends Markdown editing, insert where its cursor was. Without one, append.
-        val atCursor = !isMarkdown || editingMarkdown
+        val atCursor =
+            !isMarkdown ||
+                editingMarkdown ||
+                (notallyModel.isEditingSource && binding.EnterBody.isFocused)
         val cursor =
             if (atCursor) binding.EnterBody.selectionEnd.takeIf { it >= 0 } else lastSourceCursor
         val markers = ArrayList<String>()

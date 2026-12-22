@@ -80,7 +80,8 @@ class EditListActivity : EditActivity(Type.LIST) {
     override fun toggleCanEdit(mode: NoteViewMode) {
         super.toggleCanEdit(mode)
         when (mode) {
-            NoteViewMode.EDIT -> binding.MainListView.showKeyboardOnFocusedItem()
+            NoteViewMode.EDIT ->
+                if (!viewModeToggled) binding.MainListView.showKeyboardOnFocusedItem()
             NoteViewMode.READ_ONLY -> binding.MainListView.hideKeyboardOnFocusedItem()
         }
         adapter?.viewMode = mode

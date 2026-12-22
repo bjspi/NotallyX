@@ -374,7 +374,7 @@ abstract class EditActivity(private val type: Type) : LockedActivity<ActivityEdi
         binding.EnterTitle.apply {
             if (isFocused) {
                 when {
-                    mode == NoteViewMode.EDIT -> showKeyboard(this)
+                    mode == NoteViewMode.EDIT -> if (!viewModeToggled) showKeyboard(this)
                     else -> hideKeyboard(this)
                 }
             }
@@ -751,8 +751,12 @@ abstract class EditActivity(private val type: Type) : LockedActivity<ActivityEdi
         }
     }
 
+    /** The toggle only switches the mode, the keyboard waits for a tap into the text. */
+    protected var viewModeToggled = false
+
     /** Next view mode, called from the toggle in the bars and the menu. */
     open fun toggleViewMode() {
+        viewModeToggled = true
         notallyModel.toggleViewMode()
     }
 
