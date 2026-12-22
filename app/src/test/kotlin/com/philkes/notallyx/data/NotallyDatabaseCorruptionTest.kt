@@ -80,6 +80,8 @@ class NotallyDatabaseCorruptionTest {
         database?.let { if (it.isOpen) it.close() }
         database = null
         databaseFile.databaseFiles().forEach { it.delete() }
+        // Also after a failure, or later tests in this process look for the external directory
+        NotallyXPreferences.getInstance(application).dataInPublicFolder.save(false)
     }
 
     /** TC1: the reported stack trace, reproduced - and the whole database is gone afterwards. */

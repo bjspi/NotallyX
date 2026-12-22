@@ -9,11 +9,11 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.viewModelScope
 import com.philkes.notallyx.R
 import com.philkes.notallyx.data.NotallyDatabase
+import com.philkes.notallyx.data.dao.duplicateNotes
 import com.philkes.notallyx.data.dao.moveBaseNotes
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.data.model.SearchResult
-import com.philkes.notallyx.data.model.deepCopy
 import com.philkes.notallyx.presentation.activity.note.refreshStatusBarPin
 import com.philkes.notallyx.presentation.createItemsFromNotes
 import com.philkes.notallyx.presentation.getQuantityString
@@ -32,6 +32,7 @@ import com.philkes.notallyx.utils.backup.exportPdfFileFolder
 import com.philkes.notallyx.utils.backup.exportPlainTextFile
 import com.philkes.notallyx.utils.backup.exportPlainTextFileFolder
 import com.philkes.notallyx.utils.cancelPinAndReminders
+import com.philkes.notallyx.utils.deleteAttachments
 import com.philkes.notallyx.utils.getCurrentImagesDirectory
 import com.philkes.notallyx.utils.log
 import com.philkes.notallyx.utils.toReadablePath
@@ -179,21 +180,11 @@ class NotesFragmentViewModel(app: Application, preferences: NotallyXPreferences)
 
     suspend fun duplicateNotes(notes: Collection<BaseNote>): List<Long> {
         val dao = baseNoteDao ?: return emptyList()
-        val now = System.currentTimeMillis()
-        val copies: List<BaseNote> = notes.map { original ->
-            original
-                .deepCopy()
-                .copy(
-                    id = 0L,
-                    title =
-                        if (original.title.isNotEmpty())
-                            "${original.title} (${app.getString(R.string.copy)})"
-                        else app.getString(R.string.copy),
-                    timestamp = now,
-                    modifiedTimestamp = now,
-                )
-        }
-        return withContext(Dispatchers.IO) { dao.insert(copies) }
+        return withContext(Dispatchers.IO) { app.duplicateNotes(dao, notes) }
+    }
+
+    fun deleteAttachments(notes: Collection<BaseNote>) {
+        viewModelScope.launch(Dispatchers.IO) { app.deleteAttachments(notes, progress) }
     }
 
     fun duplicateSelectedBaseNotes() {

@@ -127,7 +127,7 @@ class PlayAudioActivity : LockedActivity<ActivityPlayAudioBinding>() {
             val originalAudioControlViewBottomMarginPx = 32.dp
 
             // Calculate the total bottom inset (navigation bar + keyboard)
-            val totalBottomInset = systemBarsInsets.bottom + imeInsets.bottom
+            val totalBottomInset = maxOf(systemBarsInsets.bottom, imeInsets.bottom)
 
             // Apply adjusted bottom margin to the Play button
             binding.Play.apply {

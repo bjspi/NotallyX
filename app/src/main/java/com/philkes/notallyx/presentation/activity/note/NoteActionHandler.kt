@@ -31,7 +31,6 @@ import com.philkes.notallyx.presentation.activity.note.PickNoteActivity.Companio
 import com.philkes.notallyx.presentation.activity.note.PickNoteActivity.Companion.EXTRA_PICKED_NOTE_TYPE
 import com.philkes.notallyx.presentation.activity.note.SelectLabelsActivity.Companion.EXTRA_SELECTED_LABELS
 import com.philkes.notallyx.presentation.activity.note.reminders.RemindersActivity
-import com.philkes.notallyx.presentation.bindLabels
 import com.philkes.notallyx.presentation.checkNotificationPermission
 import com.philkes.notallyx.presentation.isLightColor
 import com.philkes.notallyx.presentation.setCancelButton
@@ -40,10 +39,12 @@ import com.philkes.notallyx.presentation.view.note.action.ExportBottomSheet
 import com.philkes.notallyx.presentation.viewmodel.ExportMimeType
 import com.philkes.notallyx.presentation.viewmodel.edit.EditActivityViewModel
 import com.philkes.notallyx.presentation.viewmodel.preference.EditAction
+import com.philkes.notallyx.presentation.widget.WidgetProvider
 import com.philkes.notallyx.utils.PinnedNotificationManager
 import com.philkes.notallyx.utils.backup.exportNote
 import com.philkes.notallyx.utils.cancelPinAndReminders
 import com.philkes.notallyx.utils.openNote
+import com.philkes.notallyx.utils.pinAndScheduleReminders
 import com.philkes.notallyx.utils.shareNote
 import com.philkes.notallyx.utils.showColorSelectDialog
 import com.philkes.notallyx.utils.wrapWithChooser
@@ -137,12 +138,7 @@ class NoteActionHandler(
                     val list = result.data?.getStringArrayListExtra(EXTRA_SELECTED_LABELS)
                     if (list != null && list != notallyModel.labels) {
                         notallyModel.setLabels(list)
-                        activity.binding.LabelGroup.bindLabels(
-                            notallyModel.labels,
-                            notallyModel.textSize,
-                            paddingTop = true,
-                            activity.colorInt,
-                        )
+                        activity.bindLabels()
                         activity.resetIdleTimer()
                     }
                 }
@@ -383,6 +379,8 @@ class NoteActionHandler(
     private fun moveNote(toFolder: Folder) {
         if (toFolder != Folder.NOTES) {
             this.activity.cancelPinAndReminders(notallyModel.id, notallyModel.reminders.value)
+        } else {
+            this.activity.pinAndScheduleReminders(listOf(notallyModel.getBaseNote()))
         }
         val resultIntent =
             Intent().apply {
@@ -413,6 +411,7 @@ class NoteActionHandler(
         activity.lifecycleScope.launch {
             val type = if (notallyModel.type == Type.LIST) Type.NOTE else Type.LIST
             notallyModel.convertTo(type)
+            WidgetProvider.sendBroadcast(activity.application, longArrayOf(notallyModel.id))
             val intent =
                 Intent(
                     activity,

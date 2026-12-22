@@ -9,9 +9,9 @@ import androidx.lifecycle.viewModelScope
 import com.philkes.notallyx.R
 import com.philkes.notallyx.data.dao.CommonDao
 import com.philkes.notallyx.data.dao.LabelDao
+import com.philkes.notallyx.data.dao.duplicateNotes
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.Label
-import com.philkes.notallyx.data.model.deepCopy
 import com.philkes.notallyx.presentation.getQuantityString
 import com.philkes.notallyx.presentation.showSnackbar
 import com.philkes.notallyx.presentation.showToast
@@ -109,21 +109,7 @@ class EditActivityViewModel(app: Application, preferences: NotallyXPreferences) 
     suspend fun duplicateNote(note: BaseNote) = duplicateNotes(listOf(note)).first()
 
     suspend fun duplicateNotes(notes: Collection<BaseNote>): List<Long> {
-        val now = System.currentTimeMillis()
-        val copies: List<BaseNote> = notes.map { original ->
-            original
-                .deepCopy()
-                .copy(
-                    id = 0L,
-                    title =
-                        if (original.title.isNotEmpty())
-                            "${original.title} (${app.getString(R.string.copy)})"
-                        else app.getString(R.string.copy),
-                    timestamp = now,
-                    modifiedTimestamp = now,
-                )
-        }
-        return withContext(Dispatchers.IO) { baseNoteDao!!.insert(copies) }
+        return withContext(Dispatchers.IO) { app.duplicateNotes(baseNoteDao!!, notes) }
     }
 
     suspend fun getAllLabels(): Array<String> =

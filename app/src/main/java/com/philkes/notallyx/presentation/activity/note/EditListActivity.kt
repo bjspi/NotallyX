@@ -46,12 +46,14 @@ class EditListActivity : EditActivity(Type.LIST) {
     }
 
     override fun finish() {
-        notallyModel.setItems(items.toMutableList() + (itemsChecked?.toMutableList() ?: listOf()))
+        updateModel()
         super.finish()
     }
 
     override fun updateModel() {
         super.updateModel()
+        // Converted to a text note, its items are part of the body now
+        if (notallyModel.type != Type.LIST) return
         notallyModel.setItems(items.toMutableList() + (itemsChecked?.toMutableList() ?: listOf()))
     }
 
@@ -181,7 +183,7 @@ class EditListActivity : EditActivity(Type.LIST) {
         itemsChecked
             ?.indices
             ?.filter { !alreadyNotifiedItemPos.contains(it) }
-            ?.forEach { adapter?.notifyItemChanged(it) }
+            ?.forEach { adapterChecked?.notifyItemChanged(it) }
         return amount
     }
 

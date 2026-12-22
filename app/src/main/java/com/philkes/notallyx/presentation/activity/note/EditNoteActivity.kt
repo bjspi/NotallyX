@@ -1033,7 +1033,8 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             getSpanStart(span) == image.start &&
                 getSpanEnd(span) == image.end &&
                 span.image.name == image.name &&
-                span.image.widthPercent == image.widthPercent
+                span.image.widthPercent == image.widthPercent &&
+                span.image.crop == image.crop
         var removed = false
         existing.forEach { span ->
             if (markers.none { text.matches(span, it) }) {
@@ -1068,7 +1069,8 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                         it.start == span.image.start &&
                             it.end == span.image.end &&
                             it.name == span.image.name &&
-                            it.widthPercent == span.image.widthPercent
+                            it.widthPercent == span.image.widthPercent &&
+                            it.crop == span.image.crop
                     }
                 }
                 .forEach { current.setImage(it) }

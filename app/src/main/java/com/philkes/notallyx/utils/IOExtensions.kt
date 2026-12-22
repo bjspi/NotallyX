@@ -9,10 +9,12 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.core.net.toUri
+import com.philkes.notallyx.data.NotallyDatabase
 import com.philkes.notallyx.data.NotallyDatabase.Companion.DATABASE_NAME
 import com.philkes.notallyx.data.model.Attachment
 import com.philkes.notallyx.data.model.Audio
 import com.philkes.notallyx.data.model.BaseNote
+import com.philkes.notallyx.data.model.Converters
 import com.philkes.notallyx.data.model.FileAttachment
 import com.philkes.notallyx.data.model.isImage
 import com.philkes.notallyx.presentation.showToast
@@ -103,16 +105,16 @@ fun ContextWrapper.getCurrentMediaRoot(): File {
 }
 
 fun ContextWrapper.getAlternateImagesDirectory(): File {
-    return if (isDataInPublicEnabled()) getExternalImagesDirectory()
-    else getPrivateImagesDirectory()
+    return if (isDataInPublicEnabled()) getPrivateImagesDirectory()
+    else getExternalImagesDirectory()
 }
 
 fun ContextWrapper.getAlternateFilesDirectory(): File {
-    return if (isDataInPublicEnabled()) getExternalFilesDirectory() else getPrivateFilesDirectory()
+    return if (isDataInPublicEnabled()) getPrivateFilesDirectory() else getExternalFilesDirectory()
 }
 
 fun ContextWrapper.getAlternateAudioDirectory(): File {
-    return if (isDataInPublicEnabled()) getExternalAudioDirectory() else getPrivateAudioDirectory()
+    return if (isDataInPublicEnabled()) getPrivateAudioDirectory() else getExternalAudioDirectory()
 }
 
 /**
@@ -126,15 +128,19 @@ fun ContextWrapper.resolveAttachmentFile(subfolder: String, localName: String): 
             SUBFOLDER_AUDIOS -> getCurrentAudioDirectory()
             else -> null
         }
-    val alt =
-        when (subfolder) {
-            SUBFOLDER_IMAGES -> getAlternateImagesDirectory()
-            SUBFOLDER_FILES -> getAlternateFilesDirectory()
-            SUBFOLDER_AUDIOS -> getAlternateAudioDirectory()
-            else -> null
-        }
     val inCurrent = current?.let { File(it, localName) }
     if (inCurrent != null && inCurrent.exists()) return inCurrent
+    val alt =
+        try {
+            when (subfolder) {
+                SUBFOLDER_IMAGES -> getAlternateImagesDirectory()
+                SUBFOLDER_FILES -> getAlternateFilesDirectory()
+                SUBFOLDER_AUDIOS -> getAlternateAudioDirectory()
+                else -> null
+            }
+        } catch (_: IllegalArgumentException) {
+            null // External storage is not available
+        }
     val inAlt = alt?.let { File(it, localName) }
     if (inAlt != null && inAlt.exists()) return inAlt
     return inCurrent ?: inAlt
@@ -356,6 +362,11 @@ fun ContextWrapper.deleteAttachments(
     deleteAttachments(attachments, notes.map { it.id }.toLongArray(), progress)
 }
 
+/**
+ * Deletes the files of [attachments] from storage, except those another note still uses, since
+ * duplicated notes share their files. Remove the attachments from the database first. Blocks, call
+ * it off the main thread.
+ */
 fun ContextWrapper.deleteAttachments(
     attachments: Collection<Attachment>,
     ids: LongArray? = null,
@@ -364,21 +375,18 @@ fun ContextWrapper.deleteAttachments(
     if (attachments.isNotEmpty()) {
         (progress as? MutableStateFlow<Progress?>)?.value =
             DeleteAttachmentProgress(0, attachments.size)
-        val imageRoot = getExternalImagesDirectory()
-        val audioRoot = getExternalAudioDirectory()
-        val fileRoot = getExternalFilesDirectory()
+        val usedNames = getUsedAttachmentNames()
         attachments.forEachIndexed { index, attachment ->
-            val file =
+            val (subfolder, name) =
                 when (attachment) {
-                    is Audio -> if (audioRoot != null) File(audioRoot, attachment.name) else null
-
-                    is FileAttachment -> {
-                        val root = if (attachment.isImage) imageRoot else fileRoot
-                        if (root != null) File(root, attachment.localName) else null
-                    }
+                    is Audio -> SUBFOLDER_AUDIOS to attachment.name
+                    is FileAttachment ->
+                        (if (attachment.isImage) SUBFOLDER_IMAGES else SUBFOLDER_FILES) to
+                            attachment.localName
                 }
-            if (file != null && file.exists()) {
-                file.delete()
+            // Without a database nobody knows whether the file is still in use, so keep it
+            if (usedNames != null && name !in usedNames) {
+                resolveAttachmentFile(subfolder, name)?.takeIf { it.exists() }?.delete()
             }
             (progress as? MutableStateFlow<Progress?>)?.value =
                 DeleteAttachmentProgress(index + 1, attachments.size)
@@ -388,6 +396,13 @@ fun ContextWrapper.deleteAttachments(
         WidgetProvider.sendBroadcast(this, ids)
     }
     (progress as? MutableStateFlow<Progress?>)?.value = DeleteAttachmentProgress(inProgress = false)
+}
+
+private fun ContextWrapper.getUsedAttachmentNames(): Set<String>? {
+    val dao = NotallyDatabase.getDatabase(this).value?.getBaseNoteDao() ?: return null
+    val files = (dao.getAllImages() + dao.getAllFiles()).flatMap { Converters.jsonToFiles(it) }
+    val audios = dao.getAllAudios().flatMap { Converters.jsonToAudios(it) }
+    return files.mapTo(HashSet()) { it.localName }.apply { audios.mapTo(this) { it.name } }
 }
 
 fun Context.getBackupDir() = getEmptyFolder("backup")

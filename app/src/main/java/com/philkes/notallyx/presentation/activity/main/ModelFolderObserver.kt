@@ -22,7 +22,6 @@ import com.philkes.notallyx.presentation.view.misc.tristatecheckbox.TriStateChec
 import com.philkes.notallyx.presentation.view.misc.tristatecheckbox.setMultiChoiceTriStateItems
 import com.philkes.notallyx.presentation.viewmodel.ExportMimeType
 import com.philkes.notallyx.presentation.viewmodel.main.fragment.NotesFragmentViewModel
-import com.philkes.notallyx.utils.deleteAttachments
 import com.philkes.notallyx.utils.shareNote
 import com.philkes.notallyx.utils.showColorSelectDialog
 import kotlinx.coroutines.Dispatchers
@@ -265,10 +264,7 @@ class ModelFolderObserver(
                                         event: Int,
                                     ) {
                                         if (event != DISMISS_EVENT_ACTION) {
-                                            activity.deleteAttachments(
-                                                deletedNotes,
-                                                model.progress,
-                                            )
+                                            model.deleteAttachments(deletedNotes)
                                         }
                                     }
                                 }

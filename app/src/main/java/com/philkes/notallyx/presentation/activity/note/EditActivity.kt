@@ -291,7 +291,7 @@ abstract class EditActivity(private val type: Type) : LockedActivity<ActivityEdi
                 systemBarsInsets.right,
                 // Combine navigation bar inset with keyboard inset for bottom padding
                 // and ensure there's enough space for the BottomAppBar
-                systemBarsInsets.bottom + imeInsets.bottom,
+                maxOf(systemBarsInsets.bottom, imeInsets.bottom),
             )
 
             // Let the BottomAppBar consume its own insets
@@ -436,20 +436,23 @@ abstract class EditActivity(private val type: Type) : LockedActivity<ActivityEdi
 
     private var searchJob: Job? = null
 
-    protected fun updateSearchResults(query: String) {
+    /** @param selectResult whether to scroll to the current result even if its index is the same */
+    protected fun updateSearchResults(query: String, selectResult: Boolean = false) {
         val amountBefore = search.results.value
         searchJob?.cancel()
         searchJob = lifecycleScope.launch {
             val amount = highlightSearchResults(query)
             search.setResults(amount)
             if (amount > 0) {
-                search.setResultPos(
+                val pos =
                     when {
                         amountBefore < 1 -> 0
                         search.resultPos.value >= amount -> amount - 1
                         else -> search.resultPos.value
                     }
-                )
+                // An unchanged position does not reach the collector
+                if (selectResult && pos == search.resultPos.value) selectSearchResult(pos)
+                else search.setResultPos(pos)
             }
         }
     }
@@ -491,7 +494,7 @@ abstract class EditActivity(private val type: Type) : LockedActivity<ActivityEdi
                     }
                     .setEnabled(false)
             setNavigationOnClickListener { endSearch() }
-            navigationIconBeforeSearch = navigationIcon
+            if (!isInSearchMode()) navigationIconBeforeSearch = navigationIcon
             setNavigationIcon(R.drawable.close)
             setControlsContrastColorForAllViews(colorInt, overwriteBackground = false)
         }
@@ -722,7 +725,7 @@ abstract class EditActivity(private val type: Type) : LockedActivity<ActivityEdi
                 val textStr = text.toString()
                 if (this@EditActivity.search.query != textStr) {
                     this@EditActivity.search.query = textStr
-                    updateSearchResults(this@EditActivity.search.query)
+                    updateSearchResults(textStr, selectResult = true)
                 }
             }
         }
@@ -772,7 +775,7 @@ abstract class EditActivity(private val type: Type) : LockedActivity<ActivityEdi
         setColor()
     }
 
-    private fun bindLabels() {
+    internal fun bindLabels() {
         binding.LabelGroup.bindLabels(
             notallyModel.labels,
             notallyModel.textSize,
@@ -1063,6 +1066,8 @@ abstract class EditActivity(private val type: Type) : LockedActivity<ActivityEdi
     }
 
     protected fun updateTopActions(topActions: List<EditAction>, changeable: Boolean = true) {
+        // The search shows its own buttons, endSearch() brings the actions back
+        if (isInSearchMode()) return
         binding.Toolbar.menu.apply {
             clear()
             topActions.forEachIndexed { idx, action ->

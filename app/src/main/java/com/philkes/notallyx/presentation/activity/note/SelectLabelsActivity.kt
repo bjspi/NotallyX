@@ -74,7 +74,7 @@ class SelectLabelsActivity : LockedActivity<ActivityLabelBinding>() {
                     paddingLeft,
                     paddingTop,
                     paddingRight,
-                    systemBarsInsets.bottom + imeInsets.bottom,
+                    maxOf(systemBarsInsets.bottom, imeInsets.bottom),
                 )
             }
             binding.EmptyState.apply {
@@ -82,7 +82,7 @@ class SelectLabelsActivity : LockedActivity<ActivityLabelBinding>() {
                     paddingLeft,
                     paddingTop,
                     paddingRight,
-                    systemBarsInsets.bottom + imeInsets.bottom,
+                    maxOf(systemBarsInsets.bottom, imeInsets.bottom),
                 )
             }
             insets

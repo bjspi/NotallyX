@@ -1,0 +1,132 @@
+package com.philkes.notallyx.presentation.activity.note
+
+import android.content.Intent
+import android.widget.EditText
+import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.philkes.notallyx.R
+import com.philkes.notallyx.data.ShadowContextImplMedia
+import com.philkes.notallyx.data.imports.google.GoogleKeepImporterTest.Companion.createBaseNote
+import com.philkes.notallyx.data.model.BaseNote
+import com.philkes.notallyx.data.model.Type
+import com.philkes.notallyx.presentation.activity.note.EditActivity.Companion.EXTRA_SELECTED_BASE_NOTE
+import com.philkes.notallyx.presentation.viewmodel.preference.EditAction
+import com.philkes.notallyx.test.FakeAndroidKeyStore
+import com.philkes.notallyx.test.context
+import com.philkes.notallyx.test.createListItem
+import com.philkes.notallyx.test.database
+import com.philkes.notallyx.test.waitUntil
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.BeforeClass
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.SQLiteMode
+import org.robolectric.shadows.ShadowLooper
+
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35], shadows = [ShadowContextImplMedia::class])
+@SQLiteMode(SQLiteMode.Mode.NATIVE)
+class EditActivitiesTest {
+
+    companion object {
+        @JvmStatic
+        @BeforeClass
+        fun beforeClass() {
+            FakeAndroidKeyStore.setup
+        }
+    }
+
+    @Test
+    fun `pasting lines into a list item keeps the text behind the cursor`() {
+        val id = insert(list("Start end"))
+        launch<EditListActivity>(id).use { scenario ->
+            waitFor(scenario) { it.itemField() != null }
+            scenario.onActivity { it.itemField()!!.text.insert(6, "one\ntwo ") }
+            ShadowLooper.idleMainLooper()
+            scenario.onActivity { activity ->
+                activity.updateModel()
+                assertEquals(
+                    listOf("Start one", "two end"),
+                    activity.notallyModel.items.map { it.body },
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `converting a list to a text note leaves no hidden items`() {
+        val id = insert(list("Milk"))
+        launch<EditListActivity>(id).use { scenario ->
+            waitFor(scenario) { it.itemField() != null }
+            scenario.onActivity {
+                NoteActionHandler(it, it.notallyModel).handleAction(EditAction.CONVERT)
+            }
+            waitUntil {
+                ShadowLooper.idleMainLooper()
+                scenario.state == Lifecycle.State.DESTROYED || note(id)?.type == Type.NOTE
+            }
+            scenario.onActivity { it.finish() }
+            repeat(10) {
+                ShadowLooper.idleMainLooper()
+                Thread.sleep(50)
+            }
+        }
+        val saved = checkNotNull(note(id))
+        assertEquals(Type.NOTE, saved.type)
+        assertEquals("Milk", saved.body)
+        assertEquals(emptyList<String>(), saved.items.map { it.body })
+    }
+
+    @Test
+    fun `search keeps its buttons after returning to the app`() {
+        val id = insert(createBaseNote(title = "Title", body = "aab ab"))
+        launch<EditNoteActivity>(id).use { scenario ->
+            waitFor(scenario) { it.binding.EnterBody.text.toString() == "aab ab" }
+            scenario.onActivity { it.startSearch() }
+            scenario.moveToState(Lifecycle.State.CREATED)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            ShadowLooper.idleMainLooper()
+            scenario.onActivity { activity ->
+                val menu = activity.binding.Toolbar.menu
+                assertEquals(
+                    listOf(R.string.previous, R.string.next).map { activity.getString(it) },
+                    (0 until menu.size()).map { menu.getItem(it).title.toString() },
+                )
+            }
+        }
+    }
+
+    private fun EditListActivity.itemField(): EditText? =
+        binding.MainListView.findViewHolderForAdapterPosition(0)
+            ?.itemView
+            ?.findViewById(R.id.EditText)
+
+    private fun list(vararg items: String) =
+        createBaseNote(title = "List", type = Type.LIST)
+            .copy(items = items.mapIndexed { i, body -> createListItem(body, order = i, id = i) })
+
+    private fun insert(note: BaseNote): Long =
+        runBlocking(Dispatchers.IO) { database.getBaseNoteDao().insert(note) }
+
+    private fun note(id: Long): BaseNote? =
+        runBlocking(Dispatchers.IO) { database.getBaseNoteDao().get(id) }
+
+    private inline fun <reified T : EditActivity> launch(id: Long): ActivityScenario<T> =
+        ActivityScenario.launch(
+            Intent(context, T::class.java).putExtra(EXTRA_SELECTED_BASE_NOTE, id)
+        )
+
+    private fun <T : EditActivity> waitFor(
+        scenario: ActivityScenario<T>,
+        condition: (T) -> Boolean,
+    ) = waitUntil {
+        ShadowLooper.idleMainLooper()
+        var met = false
+        scenario.onActivity { met = condition(it) }
+        met
+    }
+}

@@ -118,7 +118,7 @@ class RecordAudioActivity : LockedActivity<ActivityRecordAudioBinding>() {
             // keyboard.
             binding.ButtonBar.apply {
                 (layoutParams as ViewGroup.MarginLayoutParams).bottomMargin =
-                    originalButtonBarBottomMargin + systemBarsInsets.bottom + imeInsets.bottom
+                    originalButtonBarBottomMargin + maxOf(systemBarsInsets.bottom, imeInsets.bottom)
                 requestLayout() // Request a layout pass to apply the new margin
             }
             // The Chronometer's height will automatically adjust due to layout_above and

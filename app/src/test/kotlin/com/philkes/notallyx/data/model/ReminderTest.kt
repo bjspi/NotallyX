@@ -191,6 +191,25 @@ class ReminderTest {
         )
     }
 
+    @Test
+    fun monthlyRepetitionOnThe31stReturnsToThe31stAfterFebruary() {
+        val reminder =
+            Reminder(0, calendar(2023, 0, 31, 10).time, Repetition(1, RepetitionTimeUnit.MONTHS))
+
+        assertEquals(
+            calendar(2023, 1, 28, 10).time,
+            reminder.nextNotification(calendar(2023, 1, 1).time),
+        )
+        assertEquals(
+            calendar(2023, 2, 31, 10).time,
+            reminder.nextNotification(calendar(2023, 2, 1).time),
+        )
+        assertEquals(
+            calendar(2023, 2, 31, 10).time,
+            reminder.lastNotification(calendar(2023, 3, 1).time),
+        )
+    }
+
     private fun calendar(
         year: Int,
         month: Int,

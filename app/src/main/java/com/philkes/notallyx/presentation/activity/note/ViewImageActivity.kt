@@ -131,7 +131,7 @@ class ViewImageActivity : LockedActivity<ActivityViewImageBinding>() {
                     paddingLeft,
                     paddingTop,
                     paddingRight,
-                    systemBarsInsets.bottom + imeInsets.bottom,
+                    maxOf(systemBarsInsets.bottom, imeInsets.bottom),
                 )
             }
             insets

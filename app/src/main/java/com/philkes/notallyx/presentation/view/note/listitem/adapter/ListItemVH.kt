@@ -264,10 +264,14 @@ class ListItemVH(
                         listManager.startBatchChange(start)
                         val position = absoluteAdapterPosition
                         val itemHadTextBefore = text.trim().length > count
+                        val textAfter = text.substring(start + count)
+                        if (itemHadTextBefore && items.size > 1) items.last().body += textAfter
                         val firstPastedItemBody = items.firstBodyOrEmptyString()
                         val updatedText =
                             if (itemHadTextBefore) {
-                                text.substring(0, start) + firstPastedItemBody
+                                text.substring(0, start) +
+                                    firstPastedItemBody +
+                                    if (items.size == 1) textAfter else ""
                             } else firstPastedItemBody
                         editText.changeText(position, updatedText)
                         items.drop(1).forEachIndexed { index, it ->

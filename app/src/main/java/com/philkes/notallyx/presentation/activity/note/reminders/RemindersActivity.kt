@@ -119,7 +119,7 @@ class RemindersActivity : LockedActivity<ActivityRemindersBinding>(), ReminderLi
                     paddingLeft,
                     paddingTop,
                     paddingRight,
-                    systemBarsInsets.bottom + imeInsets.bottom,
+                    maxOf(systemBarsInsets.bottom, imeInsets.bottom),
                 )
             }
             binding.EmptyState.apply {
@@ -127,7 +127,7 @@ class RemindersActivity : LockedActivity<ActivityRemindersBinding>(), ReminderLi
                     paddingLeft,
                     paddingTop,
                     paddingRight,
-                    systemBarsInsets.bottom + imeInsets.bottom,
+                    maxOf(systemBarsInsets.bottom, imeInsets.bottom),
                 )
             }
 

@@ -146,6 +146,7 @@
 
         <activity
             android:name=".presentation.widget.WidgetListItemActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:excludeFromRecents="true"
             android:exported="false"
             android:taskAffinity="${applicationId}.widgetListItem"

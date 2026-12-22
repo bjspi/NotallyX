@@ -16,6 +16,7 @@ import com.philkes.notallyx.data.imports.markdown.createMarkdownFromBodyAndSpans
 import com.philkes.notallyx.data.model.BaseNote.Companion.COLOR_DEFAULT
 import com.philkes.notallyx.presentation.getQuantityStringPlain
 import com.philkes.notallyx.presentation.showToast
+import com.philkes.notallyx.presentation.view.note.InlineImages
 import com.philkes.notallyx.presentation.view.note.renderedBody
 import com.philkes.notallyx.presentation.viewmodel.edit.NoteModel
 import com.philkes.notallyx.utils.decodeToBitmap
@@ -75,7 +76,7 @@ fun BaseNote.toTxt(includeTitle: Boolean = true, includeCreationDate: Boolean = 
         val date = DateFormat.getDateInstance(DateFormat.FULL).format(timestamp)
         val body =
             when (type) {
-                Type.NOTE -> body
+                Type.NOTE -> InlineImages.withoutMarkers(body)
                 Type.LIST -> items.toText()
             }
 
@@ -243,7 +244,7 @@ fun BaseNote.toHtml(showDateCreated: Boolean, imagesRootFolder: File?) = buildSt
     when (type) {
         Type.NOTE -> {
             // Markdown notes export their rendered form, not the raw source
-            append(SpannableString(renderedBody()).toHtml())
+            append(SpannableString(InlineImages.withoutMarkers(renderedBody())).toHtml())
         }
 
         Type.LIST -> {
@@ -262,15 +263,18 @@ fun BaseNote.toHtml(showDateCreated: Boolean, imagesRootFolder: File?) = buildSt
         images.forEach { image ->
             val file =
                 if (imagesRootFolder != null) File(imagesRootFolder, image.localName) else null
-            file?.readBytes()?.let { bytes ->
-                val base64String = Base64.encodeToString(bytes, Base64.NO_WRAP)
-                val options = file.decodeToBitmap()
-                val width = options?.width
-                val height = options?.height
-                append(
-                    "<img src=\"data:image/jpeg;base64,$base64String\" alt=\"${image.originalName}\"${options?.let { " width=\"$width\" height=\"$height\"" } ?: ""} />"
-                )
-            }
+            file
+                ?.takeIf { it.exists() }
+                ?.readBytes()
+                ?.let { bytes ->
+                    val base64String = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                    val options = file.decodeToBitmap()
+                    val width = options?.width
+                    val height = options?.height
+                    append(
+                        "<img src=\"data:image/jpeg;base64,$base64String\" alt=\"${image.originalName}\"${options?.let { " width=\"$width\" height=\"$height\"" } ?: ""} />"
+                    )
+                }
         }
     }
     append("</body></html>")
@@ -451,9 +455,12 @@ fun Reminder.lastNotification(before: Date = Date()): Date? {
     val value = repetition!!.value
 
     var last = calendar.time
-    // Increment until we are at or after 'before'
+    var count = 0
+    // Increment until we are at or after 'before', always from the start date: adding months one by
+    // one would turn the 31st into the 28th for good after February
     while (true) {
-        calendar.add(field, value)
+        calendar.time = dateTime
+        calendar.add(field, value * ++count)
         if (calendar.time.after(before) || calendar.time == before) {
             break
         }
@@ -495,8 +502,11 @@ fun Reminder.nextNotification(from: Date = Date()): Date? {
     val value = repetition!!.value
 
     // If from is exactly at dateTime, we want the next one
+    var count = 0
     while (true) {
-        calendar.add(field, value)
+        // From the start date, see lastNotification
+        calendar.time = dateTime
+        calendar.add(field, value * ++count)
         if (calendar.time.after(from)) {
             break
         }

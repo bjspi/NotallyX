@@ -277,7 +277,8 @@ class MainActivity : LockedActivity<ActivityMainBinding>() {
             // TakeNote FAB is at the very bottom
             binding.TakeNote.apply {
                 val marginLayoutParams = layoutParams as ViewGroup.MarginLayoutParams
-                marginLayoutParams.bottomMargin = 16.dp + systemBarsInsets.bottom + imeInsets.bottom
+                marginLayoutParams.bottomMargin =
+                    16.dp + maxOf(systemBarsInsets.bottom, imeInsets.bottom)
                 marginLayoutParams.marginEnd = 16.dp
                 requestLayout()
             }
@@ -294,7 +295,7 @@ class MainActivity : LockedActivity<ActivityMainBinding>() {
                     paddingLeft,
                     paddingTop,
                     paddingRight,
-                    systemBarsInsets.bottom + imeInsets.bottom,
+                    maxOf(systemBarsInsets.bottom, imeInsets.bottom),
                 )
             }
             insets

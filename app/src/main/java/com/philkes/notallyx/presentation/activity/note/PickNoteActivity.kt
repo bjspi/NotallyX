@@ -118,7 +118,7 @@ open class PickNoteActivity : LockedActivity<ActivityPickNoteBinding>(), ItemLis
                     paddingLeft,
                     paddingTop,
                     paddingRight,
-                    systemBarsInsets.bottom + imeInsets.bottom,
+                    maxOf(systemBarsInsets.bottom, imeInsets.bottom),
                 )
             }
             binding.EmptyView.apply {
@@ -126,7 +126,7 @@ open class PickNoteActivity : LockedActivity<ActivityPickNoteBinding>(), ItemLis
                     paddingLeft,
                     paddingTop,
                     paddingRight,
-                    systemBarsInsets.bottom + imeInsets.bottom,
+                    maxOf(systemBarsInsets.bottom, imeInsets.bottom),
                 )
             }
             insets

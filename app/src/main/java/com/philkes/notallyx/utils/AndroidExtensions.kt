@@ -43,6 +43,7 @@ import com.philkes.notallyx.presentation.activity.note.EditNoteActivity
 import com.philkes.notallyx.presentation.getQuantityString
 import com.philkes.notallyx.presentation.setCancelButton
 import com.philkes.notallyx.presentation.showToast
+import com.philkes.notallyx.presentation.view.note.InlineImages
 import com.philkes.notallyx.presentation.viewmodel.ExportMimeType
 import com.philkes.notallyx.utils.backup.FILE_TIMESTAMP_FORMAT
 import com.philkes.notallyx.utils.backup.LOG_DATE_FORMATTER
@@ -400,12 +401,13 @@ fun Context.viewFile(uri: Uri, mimeType: String) {
 fun ContextWrapper.shareNote(note: BaseNote) {
     val body =
         when (note.type) {
-            Type.NOTE -> note.body
+            Type.NOTE -> InlineImages.withoutMarkers(note.body)
             Type.LIST -> note.items.toMutableList().toText()
         }
     val filesUris =
         note.images
-            .map { File(getCurrentImagesDirectory(), it.localName) }
+            .mapNotNull { resolveAttachmentFile(SUBFOLDER_IMAGES, it.localName) }
+            .filter { it.exists() }
             .map { getUriForFile(it) }
     shareNote(note.title, body, filesUris)
 }
