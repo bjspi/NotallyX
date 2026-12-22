@@ -76,7 +76,7 @@
 
         </com.google.android.material.appbar.MaterialToolbar>
 
-        <me.zhanghai.android.fastscroll.FastScrollNestedScrollView
+        <com.philkes.notallyx.presentation.view.misc.NoteScrollView
             android:id="@+id/ScrollView"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
@@ -207,6 +207,18 @@
                     android:layout_height="1dp"
                     android:background="?android:attr/listDivider" />
 
+                <TextView
+                    android:id="@+id/TableOfContents"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingStart="18dp"
+                    android:paddingTop="16dp"
+                    android:paddingEnd="18dp"
+                    android:lineSpacingMultiplier="1.3"
+                    android:textAppearance="?attr/textAppearanceBodyMedium"
+                    android:visibility="gone" />
+
+
                 <com.philkes.notallyx.presentation.view.misc.StylableEditTextWithHistory
                     android:id="@+id/EnterBody"
                     android:layout_width="match_parent"
@@ -219,17 +231,6 @@
                     android:paddingTop="16dp"
                     android:paddingEnd="18dp"
                     android:textAppearance="?attr/textAppearanceBodyLarge" />
-
-                <TextView
-                    android:id="@+id/TableOfContents"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:paddingStart="18dp"
-                    android:paddingTop="16dp"
-                    android:paddingEnd="18dp"
-                    android:lineSpacingMultiplier="1.3"
-                    android:textAppearance="?attr/textAppearanceBodyMedium"
-                    android:visibility="gone" />
 
                 <TextView
                     android:id="@+id/MarkdownPreview"
@@ -305,7 +306,7 @@
 
             </LinearLayout>
 
-        </me.zhanghai.android.fastscroll.FastScrollNestedScrollView>
+        </com.philkes.notallyx.presentation.view.misc.NoteScrollView>
 
     </LinearLayout>
 

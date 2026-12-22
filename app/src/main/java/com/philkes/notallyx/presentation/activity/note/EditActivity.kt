@@ -23,7 +23,9 @@ import androidx.annotation.ColorInt
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.children
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
@@ -314,9 +316,56 @@ abstract class EditActivity(private val type: Type) : LockedActivity<ActivityEdi
                         navBarBottom, // Space for BottomAppBar + nav bar
                 )
             }
-            onKeyboardVisibilityChanged(insets.isVisible(WindowInsetsCompat.Type.ime()))
+            if (!keyboardMoving) {
+                onKeyboardVisibilityChanged(insets.isVisible(WindowInsetsCompat.Type.ime()))
+            }
             insets
         }
+        followKeyboard()
+    }
+
+    private var keyboardMoving = false
+
+    /**
+     * Moves the content along with the keyboard. Android reports the keyboard's final size before
+     * it slides in, which would leave a gap until it arrives.
+     */
+    private fun followKeyboard() {
+        val ime = WindowInsetsCompat.Type.ime()
+        var shown: WindowInsetsCompat? = null
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
+            if (keyboardMoving) {
+                onKeyboardVisibilityChanged(insets.isVisible(ime))
+                shown ?: insets
+            } else insets.also { shown = it }
+        }
+        ViewCompat.setWindowInsetsAnimationCallback(
+            binding.root,
+            object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_STOP) {
+                override fun onPrepare(animation: WindowInsetsAnimationCompat) {
+                    if (animation.typeMask and ime != 0) keyboardMoving = true
+                }
+
+                override fun onProgress(
+                    insets: WindowInsetsCompat,
+                    runningAnimations: List<WindowInsetsAnimationCompat>,
+                ): WindowInsetsCompat {
+                    if (keyboardMoving) {
+                        shown = insets
+                        binding.root.children.forEach {
+                            ViewCompat.dispatchApplyWindowInsets(it, insets)
+                        }
+                    }
+                    return insets
+                }
+
+                override fun onEnd(animation: WindowInsetsAnimationCompat) {
+                    if (animation.typeMask and ime == 0) return
+                    keyboardMoving = false
+                    ViewCompat.requestApplyInsets(binding.root)
+                }
+            },
+        )
     }
 
     protected open fun onKeyboardVisibilityChanged(visible: Boolean) {}

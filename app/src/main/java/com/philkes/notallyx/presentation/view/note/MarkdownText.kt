@@ -61,7 +61,7 @@ private const val LIST_INDENT_TAG = "notallylist"
 private const val QUOTE_TAG = "notallyquote"
 private const val CODE_TAG = "notallycode"
 // Faint grey behind code, visible on light and dark backgrounds alike
-private const val CODE_BACKGROUND_COLOR = 0x33888888
+internal const val CODE_BACKGROUND_COLOR = 0x33888888
 private val TASK_MARKER = Regex("""^\[([ xX])]\s+""")
 private const val BLANK_LINE_TAG = "notallyblank"
 private const val HEADING_TAG = "notallyheading"

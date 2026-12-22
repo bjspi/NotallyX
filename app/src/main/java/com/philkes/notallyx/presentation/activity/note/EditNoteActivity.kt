@@ -22,6 +22,7 @@ import android.view.View
 import android.view.View.GONE
 import android.view.View.VISIBLE
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.widget.TooltipCompat
@@ -144,6 +145,11 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     private val chapterMargin by lazy { binding.MarkdownPreview.paddingStart }
 
     override fun configureUI() {
+        // Same line height as the preview, so switching between them does not move the text
+        binding.EnterBody.setLineSpacing(
+            binding.MarkdownPreview.lineSpacingExtra,
+            binding.MarkdownPreview.lineSpacingMultiplier,
+        )
         for (button in listOf(binding.ExpandChapters, binding.CollapseChapters)) {
             TooltipCompat.setTooltipText(button, button.contentDescription)
         }
@@ -186,7 +192,6 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         if (dismissed) stopMarkdownEditing()
     }
 
-    /** @param sourceOffset cursor position in the source, the end of the body if `null` */
     /**
      * @param sourceOffset cursor position in the source, the end of the body if `null`
      * @param anchorY keeps the cursor's line this far below the top of the visible area
@@ -202,48 +207,72 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             if (canEdit) {
                 val cursor = sourceOffset?.coerceIn(0, length()) ?: length()
                 setSelection(cursor)
-                showKeyboard(this)
-                if (anchorY != null) {
-                    // The editor scrolls to its cursor on its own, correct that afterwards
-                    binding.ScrollView.doOnPreDraw {
-                        keepLineAt(this, cursor, anchorY)
-                        binding.ScrollView.post {
-                            keepLineAt(this, cursor, anchorY)
-                            // With the keyboard already open the line may sit behind it
-                            revealCursorLine(this)
-                        }
-                    }
+                if (isMarkdown) {
+                    // Style before the first frame, else the text changes its height right after
+                    removeCallbacks(liveStyleRunnable)
+                    applyLiveStyle()
                 }
-                keepCursorAboveKeyboard(this)
+                holdCursorLine(cursor, anchorY)
+                showKeyboard(this)
             }
         }
     }
 
+    private var lineHold: LineHold? = null
+
     /**
-     * The keyboard opens after the cursor line was placed and shrinks the visible area, which can
-     * hide that line behind it. While it opens, scroll so the line stays above the keyboard.
+     * Keeps the line of [offset] in the editor at the same height on screen while the keyboard
+     * opens and images load.
+     *
+     * @param anchorY its distance from the top of the visible area, by default where it is now
      */
-    private fun keepCursorAboveKeyboard(view: TextView) {
-        val scroll = binding.ScrollView
-        val listener =
-            View.OnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
-                if (bottom - top < oldBottom - oldTop) {
-                    scroll.post { revealCursorLine(view) }
-                }
-            }
-        scroll.addOnLayoutChangeListener(listener)
-        scroll.postDelayed({ scroll.removeOnLayoutChangeListener(listener) }, KEYBOARD_SETTLE_MS)
+    private fun holdCursorLine(offset: Int, anchorY: Int? = null) {
+        releaseLine()
+        lineHold = LineHold(offset, anchorY)
+    }
+
+    private fun releaseLine() {
+        lineHold?.release()
+        lineHold = null
     }
 
     /**
-     * Scrolls the least needed so the cursor line of [view] is fully visible, with a margin. An
+     * Places the line before every frame is drawn, so no frame shows it elsewhere. If the keyboard
+     * would cover it, it moves up along with the keyboard.
+     */
+    private inner class LineHold(private val offset: Int, private var anchorY: Int?) :
+        ViewTreeObserver.OnPreDrawListener {
+        private val scroll = binding.ScrollView
+        private val timeout = Runnable { releaseLine() }
+
+        init {
+            scroll.isHeld = true
+            scroll.viewTreeObserver.addOnPreDrawListener(this)
+            scroll.postDelayed(timeout, KEYBOARD_SETTLE_MS)
+        }
+
+        override fun onPreDraw(): Boolean {
+            val y = anchorY ?: lineViewportY(binding.EnterBody, offset) ?: return true
+            anchorY = y
+            val goal = visibleLineY(binding.EnterBody, offset, y)
+            keepLineAt(binding.EnterBody, offset, goal)
+            return true
+        }
+
+        fun release() {
+            scroll.removeCallbacks(timeout)
+            scroll.viewTreeObserver.removeOnPreDrawListener(this)
+            scroll.isHeld = false
+        }
+    }
+
+    /**
+     * The height closest to [y] at which the line of [offset] is fully visible, with a margin. An
      * image line is shown whole instead.
      */
-    private fun revealCursorLine(view: TextView) {
-        val layout = view.layout ?: return
-        val offset = view.selectionEnd.coerceIn(0, layout.text.length)
-        val line = layout.getLineForOffset(offset)
-        val top = lineViewportY(view, offset) ?: return
+    private fun visibleLineY(view: TextView, offset: Int, y: Int): Int {
+        val layout = view.layout ?: return y
+        val line = layout.getLineForOffset(offset.coerceIn(0, layout.text.length))
         val height = layout.getLineBottom(line) - layout.getLineTop(line)
         // The bottom bar overlaps the end of the scroll view
         val scrollLocation = IntArray(2).also { binding.ScrollView.getLocationOnScreen(it) }
@@ -256,18 +285,13 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         val margin = view.lineHeight * 2
         if (height > margin) {
             // An image: show it whole, centered, or from its top if it is taller than the space
-            if (top >= 0 && top + height <= visible) return
-            val target = if (height < visible) (visible - height) / 2 else 0
-            binding.ScrollView.scrollBy(0, top - target)
-            return
-        }
-        val scrollBy =
-            when {
-                top + height + margin > visible -> top + height + margin - visible
-                top < 0 -> top
-                else -> return
+            return when {
+                y >= 0 && y + height <= visible -> y
+                height < visible -> (visible - height) / 2
+                else -> 0
             }
-        binding.ScrollView.scrollBy(0, scrollBy)
+        }
+        return y.coerceIn(0, (visible - height - margin).coerceAtLeast(0))
     }
 
     /** Distance of [view] from the top of the scrolled content. */
@@ -330,12 +354,25 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             lineViewportY(binding.MarkdownPreview, visible)
     }
 
+    /** Offset and height of the line of [cursor], or of the topmost visible line if off-screen. */
+    private fun visibleBodyLine(cursor: Int?): Pair<Int, Int>? {
+        val body = binding.EnterBody
+        val layout = body.layout ?: return null
+        cursor?.let { offset ->
+            val y = lineViewportY(body, offset)
+            if (y != null && y in 0 until binding.ScrollView.height) return offset to y
+        }
+        val top = binding.ScrollView.scrollY - body.topInScrollContent() - body.totalPaddingTop
+        if (top < 0) return null
+        val offset = layout.getLineStart(layout.getLineForVertical(top))
+        return lineViewportY(body, offset)?.let { offset to it }
+    }
+
     private fun stopMarkdownEditing() {
         if (!editingMarkdown) return
         lastSourceCursor = binding.EnterBody.selectionStart.takeIf { it >= 0 }
-        previewAnchor = lastSourceCursor?.let { cursor ->
-            lineViewportY(binding.EnterBody, cursor)?.let { cursor to it }
-        }
+        releaseLine()
+        previewAnchor = visibleBodyLine(lastSourceCursor)
         editingMarkdown = false
         updateMarkdownPreview()
     }
@@ -426,6 +463,19 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
 
     override fun setupListeners() {
         super.setupListeners()
+        binding.ScrollView.apply {
+            followsCursorOnly = true
+            onTouchDown = ::releaseLine
+            addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+                val body = binding.EnterBody
+                // The keyboard opened after a tap into the text
+                if (bottom - top < oldBottom - oldTop && lineHold == null && body.isFocused) {
+                    val cursor = body.selectionEnd
+                    val y = lineViewportY(body, cursor)
+                    if (y != null && y in 0 until oldBottom - oldTop) holdCursorLine(cursor, y)
+                }
+            }
+        }
         binding.EnterBody.setOnFocusChangeListener { _, hasFocus ->
             if (!hasFocus) stopMarkdownEditing()
         }
@@ -433,6 +483,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             val textChanged = !notallyModel.body.toString().contentEquals(text)
             notallyModel.body = text
             if (textChanged) {
+                releaseLine()
                 scheduleLiveStyle()
                 if (binding.MarkdownPreview.isVisible) updateMarkdownPreview()
                 else updateSearchResults(search.query)
@@ -544,7 +595,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             removeMarkdownLiveStyle(text)
         }
         refreshInlineImages()
-        if (anchorY != null) {
+        if (anchorY != null && lineHold == null) {
             binding.ScrollView.doOnPreDraw { keepLineAt(binding.EnterBody, cursor, anchorY) }
         }
     }
@@ -828,6 +879,12 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     }
 
     private fun scrollToPreviewOffset(offset: Int) {
+        if (editingMarkdown) {
+            hideKeyboard(binding.EnterBody)
+            stopMarkdownEditing()
+            binding.ScrollView.post { scrollToPreviewOffset(offset) }
+            return
+        }
         revealChapter(offset, includeHeading = true)
         binding.MarkdownPreview.doOnLayout {
             val layout = binding.MarkdownPreview.layout ?: return@doOnLayout
@@ -884,8 +941,17 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     private fun updateMarkdownPreview() {
         val showPreview = isMarkdown && !editingMarkdown
         val visibilityChanged = binding.MarkdownPreview.isVisible != showPreview
-        binding.EnterBody.isVisible = !showPreview
-        binding.MarkdownPreview.isVisible = showPreview
+        fun swapViews() {
+            binding.EnterBody.isVisible = !showPreview
+            binding.MarkdownPreview.isVisible = showPreview
+        }
+        // Coming from the editor its text stays until the changed preview is ready
+        val swapLater =
+            showPreview &&
+                visibilityChanged &&
+                renderedMarkdown.isNotEmpty() &&
+                notallyModel.body.toString() != markdownPreviewSource
+        if (!swapLater) swapViews()
         if (showPreview) {
             val source = notallyModel.body.toString()
             val blankLineScale = preferences.markdownBlankLineScale
@@ -923,6 +989,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                 headings = titles
                 chapters = sections
                 searchResultIndices = emptyList()
+                if (swapLater) swapViews()
                 displayChapters()
                 scrollToWidgetRow()
                 if (isInSearchMode()) updateSearchResults(search.query)
@@ -935,7 +1002,8 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         } else if (visibilityChanged) {
             markdownPreviewJob?.cancel()
             binding.ChapterControls.isVisible = false
-            updateTableOfContents()
+            // The table of contents stays above the editor, so the text below does not move up
+            if (isMarkdown) binding.FloatingContents.isVisible = false else updateTableOfContents()
             if (isInSearchMode()) updateSearchResults(search.query)
             binding.EnterBody.doOnLayout { updateJumpButtonsVisibility() }
         }
@@ -957,7 +1025,9 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
 
     private fun bodyTextWidth(): Int {
         val view = binding.EnterBody
-        return view.width - view.totalPaddingLeft - view.totalPaddingRight
+        // Not laid out until editing starts, the preview has the same width
+        val width = view.width.takeIf { it > 0 } ?: binding.MarkdownPreview.width
+        return width - view.totalPaddingLeft - view.totalPaddingRight
     }
 
     /**
@@ -1051,7 +1121,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         if (missing.isEmpty()) return
         val width = bodyTextWidth()
         if (width <= 0) {
-            binding.EnterBody.doOnLayout { if (bodyTextWidth() > 0) refreshInlineImages() }
+            binding.ScrollView.doOnLayout { if (bodyTextWidth() > 0) refreshInlineImages() }
             return
         }
         inlineImageJob?.cancel()

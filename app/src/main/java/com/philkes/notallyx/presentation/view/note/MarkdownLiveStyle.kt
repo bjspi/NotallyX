@@ -7,6 +7,7 @@ import android.text.Editable
 import android.text.Layout
 import android.text.Spanned
 import android.text.TextPaint
+import android.text.style.BackgroundColorSpan
 import android.text.style.CharacterStyle
 import android.text.style.LeadingMarginSpan
 import android.text.style.MetricAffectingSpan
@@ -289,6 +290,8 @@ private class LiveMonospaceSpan : MetricAffectingSpan(), MarkdownLiveSpan {
     }
 }
 
+private class LiveCodeBackgroundSpan : BackgroundColorSpan(CODE_BACKGROUND_COLOR), MarkdownLiveSpan
+
 private class LiveStrikeSpan : CharacterStyle(), MarkdownLiveSpan {
     override fun updateDrawState(paint: TextPaint) {
         paint.isStrikeThruText = true
@@ -387,7 +390,16 @@ fun applyMarkdownLiveStyle(
                 LiveKind.TASK_OPEN -> LiveSymbolSpan("☐ ")
                 LiveKind.TASK_DONE -> LiveSymbolSpan("☑ ")
             }
-        text.setSpan(span, range.start, range.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        // The same look as in the rendered preview
+        val extra: Any? =
+            when (range.kind) {
+                LiveKind.CODE -> LiveCodeBackgroundSpan()
+                LiveKind.QUOTE -> LiveTypefaceSpan(Typeface.ITALIC)
+                else -> null
+            }
+        listOfNotNull(span, extra).forEach {
+            text.setSpan(it, range.start, range.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
     }
 }
 
