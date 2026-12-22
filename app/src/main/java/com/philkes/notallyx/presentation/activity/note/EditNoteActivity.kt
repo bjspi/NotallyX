@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.text.Editable
 import android.text.Spannable
@@ -151,6 +152,10 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             binding.MarkdownPreview.lineSpacingExtra,
             binding.MarkdownPreview.lineSpacingMultiplier,
         )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            // Input fields otherwise raise every line to a minimum, also the low blank lines
+            binding.EnterBody.isLocalePreferredLineHeightForMinimumUsed = false
+        }
         for (button in listOf(binding.ExpandChapters, binding.CollapseChapters)) {
             TooltipCompat.setTooltipText(button, button.contentDescription)
         }
@@ -613,6 +618,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                 ranges,
                 binding.EnterBody.selectionStart.coerceAtLeast(0),
                 binding.EnterBody.selectionEnd.coerceAtLeast(0),
+                preferences.markdownBlankLineScale,
             )
         } else {
             liveRanges = null

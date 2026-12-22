@@ -1,12 +1,16 @@
 package com.philkes.notallyx.presentation.view.note
 
+import android.graphics.Typeface
 import android.text.SpannableStringBuilder
+import android.text.StaticLayout
+import android.text.TextPaint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -48,6 +52,39 @@ class MarkdownLiveStyleTest {
         assertEquals(1, ranges.count { it.kind == LiveKind.BULLET })
         assertEquals(1, ranges.count { it.kind == LiveKind.TASK_OPEN })
         assertEquals(1, ranges.count { it.kind == LiveKind.TASK_DONE })
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun everyLineIsAsHighAsInThePreview() {
+        // Without quotes and tasks: Robolectric uses another font for longer hidden syntax
+        val source =
+            "# Titel\n\nText **fett** `code`\nZeile\n\n\n## Kapitel\n\n- eins\n- zwei\n\nEnde"
+        val editor = SpannableStringBuilder(source)
+        applyMarkdownLiveStyle(
+            editor,
+            markdownLiveRanges(source),
+            source.length,
+            source.length,
+            0.5f,
+        )
+
+        val preview = lineHeights(renderMarkdown(source, 0.5f))
+        assertEquals(preview, lineHeights(editor).take(preview.size))
+        assertTrue("Blank lines are lower", preview[1] < preview[2])
+    }
+
+    private fun lineHeights(text: CharSequence): List<Int> {
+        val paint =
+            TextPaint().apply {
+                textSize = 40f
+                typeface = Typeface.SANS_SERIF
+            }
+        val layout =
+            StaticLayout.Builder.obtain(text, 0, text.length, paint, 2000)
+                .setUseLineSpacingFromFallbacks(true)
+                .build()
+        return (0 until layout.lineCount).map { layout.getLineBottom(it) - layout.getLineTop(it) }
     }
 
     @Test

@@ -3,9 +3,11 @@ package com.philkes.notallyx.presentation.view.note
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.os.Build
 import android.text.Editable
 import android.text.Layout
 import android.text.Spanned
+import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.style.BackgroundColorSpan
 import android.text.style.CharacterStyle
@@ -51,6 +53,8 @@ enum class LiveKind {
     BULLET,
     TASK_OPEN,
     TASK_DONE,
+    /** A blank line, shown as low as in the preview. */
+    BLANK,
 }
 
 /** @param level heading level for [LiveKind.HEADING] */
@@ -88,6 +92,7 @@ fun markdownLiveRanges(source: String): List<LiveRange> {
     fun lineEnd(offset: Int) =
         source.indexOf('\n', offset).let { if (it < 0) source.length else it }
 
+    val codeBlocks = ArrayList<IntRange>()
     liveParser
         .parse(source)
         .accept(
@@ -202,11 +207,20 @@ fun markdownLiveRanges(source: String): List<LiveRange> {
                     val start = block.start ?: return
                     val end = block.end ?: return
                     add(start, end, LiveKind.CODE)
+                    codeBlocks.add(start until end)
                 }
             }
         )
+    BLANK_LINE.findAll(source).forEach { line ->
+        if (codeBlocks.none { line.range.first in it }) {
+            add(line.range.first, line.range.last + 1, LiveKind.BLANK)
+        }
+    }
     return ranges
 }
+
+/** Also the blank lines of a quote. */
+private val BLANK_LINE = Regex("""^[ \t>]*\n""", RegexOption.MULTILINE)
 
 private val TASK = Regex("""^[-*+] \[([ xX])] """)
 
@@ -248,7 +262,19 @@ private class LiveSymbolSpan(private val symbol: String) : ReplacementSpan(), Ma
         end: Int,
         fm: Paint.FontMetricsInt?,
     ): Int {
-        fm?.let { paint.getFontMetricsInt(it) }
+        fm?.let {
+            paint.getFontMetricsInt(it)
+            // The symbol can come from another, taller font, which the preview makes room for
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val line =
+                    StaticLayout.Builder.obtain(symbol, 0, symbol.length, TextPaint(paint), 9999)
+                        .setUseLineSpacingFromFallbacks(true)
+                        .setIncludePad(false)
+                        .build()
+                it.ascent = minOf(it.ascent, line.getLineAscent(0))
+                it.descent = maxOf(it.descent, line.getLineDescent(0))
+            }
+        }
         return paint.measureText(symbol).toInt()
     }
 
@@ -345,6 +371,7 @@ private const val QUOTE_COLOR = 0x80888888.toInt()
 private val QUOTE_INSET = 6.dp
 private val QUOTE_STRIPE = 3.dp
 private val QUOTE_GAP = 6.dp
+private const val MIN_BLANK_LINE_SCALE = 0.25f
 
 private fun headingSize(level: Int) =
     when (level) {
@@ -359,12 +386,16 @@ private fun headingSize(level: Int) =
 /**
  * Replaces the live preview spans of [text]. Syntax on the lines from [revealStart] to [revealEnd],
  * usually those with the cursor, stays visible so it can be edited.
+ *
+ * @param blankLineScale height of blank lines as in [renderMarkdown]. They never vanish here, the
+ *   cursor has to fit in.
  */
 fun applyMarkdownLiveStyle(
     text: Editable,
     ranges: List<LiveRange>,
     revealStart: Int,
     revealEnd: Int,
+    blankLineScale: Float = 1f,
 ) {
     text.getSpans(0, text.length, MarkdownLiveSpan::class.java).forEach { text.removeSpan(it) }
     val source = text.toString()
@@ -389,6 +420,8 @@ fun applyMarkdownLiveStyle(
                 LiveKind.BULLET -> LiveSymbolSpan("•")
                 LiveKind.TASK_OPEN -> LiveSymbolSpan("☐ ")
                 LiveKind.TASK_DONE -> LiveSymbolSpan("☑ ")
+                LiveKind.BLANK ->
+                    LiveTypefaceSpan(Typeface.NORMAL, maxOf(blankLineScale, MIN_BLANK_LINE_SCALE))
             }
         // The same look as in the rendered preview
         val extra: Any? =
