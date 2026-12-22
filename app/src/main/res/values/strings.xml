@@ -449,4 +449,5 @@
     <string name="crop_whole_image">Whole image</string>
     <string name="markdown_live_editing">Edit Markdown rendered</string>
     <string name="markdown_show_source">Show Markdown source</string>
+    <string name="markdown_source">Markdown source</string>
 </resources>

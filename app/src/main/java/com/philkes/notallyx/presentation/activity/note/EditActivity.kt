@@ -722,15 +722,24 @@ abstract class EditActivity(private val type: Type) : LockedActivity<ActivityEdi
         }
     }
 
+    /** The view mode toggle shows the current mode, the other buttons what they do. */
+    private fun EditAction.barTitleAndIcon(): Pair<Int, Int> =
+        when {
+            this != EditAction.TOGGLE_VIEW_MODE ->
+                getTitleAndIcon(
+                    notallyModel.pinned,
+                    notallyModel.viewMode.value,
+                    notallyModel.folder,
+                    notallyModel.type,
+                    notallyModel.isPinnedToStatus,
+                )
+            !canEdit -> R.string.read_only to R.drawable.visibility
+            notallyModel.isEditingSource -> R.string.markdown_source to R.drawable.code
+            else -> R.string.edit to R.drawable.edit
+        }
+
     fun ViewGroup.addBottomAction(action: EditAction) {
-        val (title, icon) =
-            action.getTitleAndIcon(
-                notallyModel.pinned,
-                notallyModel.viewMode.value,
-                notallyModel.folder,
-                notallyModel.type,
-                notallyModel.isPinnedToStatus,
-            )
+        val (title, icon) = action.barTitleAndIcon()
         val button = addIconButton(title, icon, colorInt) { actionHandler.handleAction(action) }
 
         // Try to get the view for long click
@@ -740,6 +749,11 @@ abstract class EditActivity(private val type: Type) : LockedActivity<ActivityEdi
                 true
             }
         }
+    }
+
+    /** Next view mode, called from the toggle in the bars and the menu. */
+    open fun toggleViewMode() {
+        notallyModel.toggleViewMode()
     }
 
     fun updateToggleViewMode() {
@@ -1120,14 +1134,7 @@ abstract class EditActivity(private val type: Type) : LockedActivity<ActivityEdi
         binding.Toolbar.menu.apply {
             clear()
             topActions.forEachIndexed { idx, action ->
-                val (title, icon) =
-                    action.getTitleAndIcon(
-                        notallyModel.pinned,
-                        notallyModel.viewMode.value,
-                        notallyModel.folder,
-                        notallyModel.type,
-                        notallyModel.isPinnedToStatus,
-                    )
+                val (title, icon) = action.barTitleAndIcon()
                 add(title, icon, MenuItem.SHOW_AS_ACTION_ALWAYS, itemId = idx) {
                     actionHandler.handleAction(action)
                 }

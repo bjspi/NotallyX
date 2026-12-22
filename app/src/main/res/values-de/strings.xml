@@ -444,4 +444,5 @@
     <string name="crop_whole_image">Ganzes Bild</string>
     <string name="markdown_live_editing">Markdown gerendert bearbeiten</string>
     <string name="markdown_show_source">Markdown-Quelltext anzeigen</string>
+    <string name="markdown_source">Markdown-Quelltext</string>
 </resources>

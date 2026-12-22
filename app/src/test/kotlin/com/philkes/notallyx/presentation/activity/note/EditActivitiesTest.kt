@@ -2,6 +2,7 @@ package com.philkes.notallyx.presentation.activity.note
 
 import android.content.Intent
 import android.widget.EditText
+import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -9,6 +10,7 @@ import com.philkes.notallyx.R
 import com.philkes.notallyx.data.ShadowContextImplMedia
 import com.philkes.notallyx.data.imports.google.GoogleKeepImporterTest.Companion.createBaseNote
 import com.philkes.notallyx.data.model.BaseNote
+import com.philkes.notallyx.data.model.NoteFormat
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.presentation.activity.note.EditActivity.Companion.EXTRA_SELECTED_BASE_NOTE
 import com.philkes.notallyx.presentation.viewmodel.preference.EditAction
@@ -16,10 +18,12 @@ import com.philkes.notallyx.test.FakeAndroidKeyStore
 import com.philkes.notallyx.test.context
 import com.philkes.notallyx.test.createListItem
 import com.philkes.notallyx.test.database
+import com.philkes.notallyx.test.preferences
 import com.philkes.notallyx.test.waitUntil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -97,6 +101,55 @@ class EditActivitiesTest {
                     (0 until menu.size()).map { menu.getItem(it).title.toString() },
                 )
             }
+        }
+    }
+
+    @Test
+    fun `one button switches Markdown between reading, editing and source`() {
+        val id =
+            insert(
+                createBaseNote(title = "T", body = "# A\n**b**").copy(format = NoteFormat.MARKDOWN)
+            )
+        preferences.markdownLiveEditing.save(true)
+        launch<EditNoteActivity>(id).use { scenario ->
+            waitFor(scenario) { it.binding.MarkdownPreview.text.isNotEmpty() }
+            assertToggle(scenario, R.string.edit)
+            scenario.onActivity { assertFalse(it.binding.EnterBody.isVisible) }
+
+            assertToggle(scenario, R.string.markdown_source) { it.binding.EnterBody.isVisible }
+            assertToggle(scenario, R.string.read_only) { !it.binding.EnterBody.isVisible }
+            assertToggle(scenario, R.string.edit) { it.binding.EnterBody.isVisible }
+            scenario.onActivity { assertEquals("# A\n**b**", it.notallyModel.body.toString()) }
+        }
+    }
+
+    @Test
+    fun `text notes switch only between reading and editing`() {
+        val id = insert(createBaseNote(title = "T", body = "text"))
+        launch<EditNoteActivity>(id).use { scenario ->
+            waitFor(scenario) { it.binding.EnterBody.text.toString() == "text" }
+            assertToggle(scenario, R.string.edit)
+            assertToggle(scenario, R.string.read_only) { true }
+            assertToggle(scenario, R.string.edit) { true }
+        }
+    }
+
+    /** Taps the toggle if [shown] is given, then expects it to show the mode [current]. */
+    private fun assertToggle(
+        scenario: ActivityScenario<EditNoteActivity>,
+        current: Int,
+        shown: ((EditNoteActivity) -> Boolean)? = null,
+    ) {
+        if (shown != null) {
+            scenario.onActivity { it.binding.BottomAppBarRight.getChildAt(0).performClick() }
+            waitFor(scenario, shown)
+        }
+        ShadowLooper.idleMainLooper()
+        scenario.onActivity {
+            val buttons = it.binding.BottomAppBarRight
+            // The toggle and the menu, no second mode button
+            assertEquals(2, buttons.childCount)
+            assertEquals(it.getString(current), buttons.getChildAt(0).contentDescription)
         }
     }
 

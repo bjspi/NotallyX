@@ -121,6 +121,19 @@ open class NoteModel(
         viewMode.value = mode
     }
 
+    private val isEditingMarkdown: Boolean
+        get() =
+            type == Type.NOTE &&
+                format == NoteFormat.MARKDOWN &&
+                viewMode.value == NoteViewMode.EDIT
+
+    val isEditingSource: Boolean
+        get() = isEditingMarkdown && !preferences.markdownLiveEditing.value
+
+    /** Whether the view mode toggle leads to the Markdown source next. */
+    val sourceIsNext: Boolean
+        get() = isEditingMarkdown && preferences.markdownLiveEditing.value
+
     fun toggleViewMode(): NoteViewMode {
         val newMode =
             when (viewMode.value) {

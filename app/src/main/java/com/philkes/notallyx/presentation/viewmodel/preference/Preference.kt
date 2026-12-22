@@ -482,6 +482,7 @@ enum class EditAction(override val textResId: Int, val drawableResId: Int) : Sta
         folder: Folder? = null,
         type: Type? = null,
         isPinnedToStatus: Boolean = false,
+        sourceIsNext: Boolean = false,
     ): Pair<Int, Int> {
         val icon =
             when (this) {
@@ -493,8 +494,11 @@ enum class EditAction(override val textResId: Int, val drawableResId: Int) : Sta
                 RESTORE ->
                     if (folder == Folder.ARCHIVED) R.drawable.unarchive else R.drawable.restore
                 TOGGLE_VIEW_MODE ->
-                    if (viewMode == NoteViewMode.READ_ONLY) R.drawable.edit
-                    else R.drawable.visibility
+                    when {
+                        viewMode == NoteViewMode.READ_ONLY -> R.drawable.edit
+                        sourceIsNext -> R.drawable.code
+                        else -> R.drawable.visibility
+                    }
                 else -> drawableResId
             }
         val title =
@@ -506,7 +510,11 @@ enum class EditAction(override val textResId: Int, val drawableResId: Int) : Sta
                 ARCHIVE -> if (folder == Folder.ARCHIVED) R.string.unarchive else R.string.archive
                 RESTORE -> if (folder == Folder.ARCHIVED) R.string.unarchive else R.string.restore
                 TOGGLE_VIEW_MODE ->
-                    if (viewMode == NoteViewMode.READ_ONLY) R.string.edit else R.string.read_only
+                    when {
+                        viewMode == NoteViewMode.READ_ONLY -> R.string.edit
+                        sourceIsNext -> R.string.markdown_show_source
+                        else -> R.string.read_only
+                    }
                 CONVERT ->
                     if (type == Type.LIST) R.string.convert_to_text_note
                     else R.string.convert_to_list_note

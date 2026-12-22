@@ -88,7 +88,6 @@ import com.philkes.notallyx.presentation.view.note.renderMarkdown
 import com.philkes.notallyx.presentation.view.note.revealedAt
 import com.philkes.notallyx.presentation.view.note.setYoutubePreview
 import com.philkes.notallyx.presentation.view.note.tableOfContents
-import com.philkes.notallyx.presentation.viewmodel.preference.EditAction
 import com.philkes.notallyx.presentation.viewmodel.preference.NotallyXPreferences.Companion.DEFAULT_TOC_DEPTH
 import com.philkes.notallyx.presentation.viewmodel.preference.markdownBlankLineScale
 import com.philkes.notallyx.presentation.widget.WidgetProvider
@@ -182,10 +181,14 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             mode == NoteViewMode.EDIT -> Unit
             binding.EnterBody.isFocused -> hideKeyboard(binding.EnterBody)
         }
-        if (!canEdit) editingMarkdown = false
+        if (!canEdit) stopMarkdownEditing()
         binding.EnterBody.setCanEdit(mode == NoteViewMode.EDIT)
         setupEditor()
         updateMarkdownPreview()
+        startEditingAt?.let { (offset, y) ->
+            startEditingAt = null
+            startBodyEditing(offset, y)
+        }
     }
 
     override fun onKeyboardVisibilityChanged(visible: Boolean) {
@@ -354,6 +357,26 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             )
         return markdownSourceOffset(renderedMarkdown, source, offset) to
             lineViewportY(binding.MarkdownPreview, visible)
+    }
+
+    /** Source offset and height of the first line of the preview that is fully visible. */
+    private fun visiblePreviewLine(): Pair<Int, Int>? {
+        val preview = binding.MarkdownPreview
+        val layout = preview.layout ?: return null
+        if (!preview.isVisible || renderedMarkdown.isEmpty()) return null
+        val top =
+            binding.ScrollView.scrollY - preview.topInScrollContent() - preview.totalPaddingTop
+        var line = layout.getLineForVertical(top.coerceAtLeast(0))
+        if (layout.getLineTop(line) < top && line < layout.lineCount - 1) line++
+        val visible = layout.getLineStart(line)
+        val offset =
+            (chapterPreview?.originalOffset(visible) ?: visible).coerceAtMost(
+                renderedMarkdown.length
+            )
+        val source = notallyModel.body.toString()
+        return lineViewportY(preview, visible)?.let {
+            markdownSourceOffset(renderedMarkdown, source, offset) to it
+        }
     }
 
     /** Offset and height of the line of [cursor], or of the topmost visible line if off-screen. */
@@ -602,31 +625,36 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         }
     }
 
-    private fun toggleLiveEditing() {
-        preferences.markdownLiveEditing.save(!preferences.markdownLiveEditing.value)
-        updateBottomActions(preferences.editNoteActivityBottomAction.value)
-        scheduleLiveStyle()
-        binding.EnterBody.post { relayoutBody() }
+    /**
+     * Markdown cycles through three steps: read only, editing in the rendered look, editing the
+     * source. The text stays where it is on screen.
+     */
+    override fun toggleViewMode() {
+        when {
+            !isMarkdown -> super.toggleViewMode()
+            !canEdit -> {
+                setLiveEditing(true)
+                startEditingAt = visiblePreviewLine()
+                super.toggleViewMode()
+            }
+            liveEditing -> {
+                setLiveEditing(false)
+                if (!editingMarkdown) {
+                    visiblePreviewLine().let { startBodyEditing(it?.first, it?.second) }
+                }
+            }
+            else -> super.toggleViewMode()
+        }
     }
 
-    override fun updateBottomActions(bottomAction: EditAction) {
-        super.updateBottomActions(bottomAction)
-        if (!isMarkdown || !canEdit) return
-        binding.BottomAppBarRight.apply {
-            val live = preferences.markdownLiveEditing.value
-            val button =
-                addIconButton(
-                    if (live) R.string.markdown_show_source else R.string.markdown_live_editing,
-                    if (live) R.drawable.code else R.drawable.visibility,
-                    colorInt,
-                    marginStart = 0,
-                ) {
-                    toggleLiveEditing()
-                }
-            // Next to the view mode toggle, always one tap away
-            removeView(button)
-            addView(button, 0)
-        }
+    /** Where editing starts once [toggleCanEdit] made the note editable. */
+    private var startEditingAt: Pair<Int, Int>? = null
+
+    private fun setLiveEditing(live: Boolean) {
+        preferences.markdownLiveEditing.save(live)
+        updateToggleViewMode()
+        scheduleLiveStyle()
+        binding.EnterBody.post { relayoutBody() }
     }
 
     override fun extraNoteActions(): List<Action> =
@@ -923,6 +951,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                         showToast(R.string.note_save_failed)
                     }
                     initBottomMenu()
+                    updateToggleViewMode()
                     editingMarkdown = false
                     updateEditText()
                     // Undo would restore the other format's text under the new format

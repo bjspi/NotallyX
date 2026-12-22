@@ -45,6 +45,7 @@ class MoreNoteBottomSheet(
                         model.folder,
                         model.type,
                         model.isPinnedToStatus,
+                        model.sourceIsNext,
                     )
                 Action(title, icon) { _ ->
                     actionHandler.handleAction(editAction)

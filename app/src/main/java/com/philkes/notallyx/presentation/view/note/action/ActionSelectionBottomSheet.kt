@@ -29,7 +29,13 @@ class ActionSelectionBottomSheet(
     ActionBottomSheet(
         actions.map { action ->
             val (title, icon) =
-                action.getTitleAndIcon(model.pinned, model.viewMode.value, model.folder, model.type)
+                action.getTitleAndIcon(
+                    model.pinned,
+                    model.viewMode.value,
+                    model.folder,
+                    model.type,
+                    sourceIsNext = model.sourceIsNext,
+                )
             Action(labelResId = title, drawableResId = icon, isSelected = action == oldAction) {
                 onActionSelected(action)
                 true

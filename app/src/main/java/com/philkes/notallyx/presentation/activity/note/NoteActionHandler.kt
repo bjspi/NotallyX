@@ -259,7 +259,7 @@ class NoteActionHandler(
             EditAction.DELETE -> delete()
             EditAction.ARCHIVE -> archive()
             EditAction.TOGGLE_VIEW_MODE -> {
-                notallyModel.toggleViewMode()
+                activity.toggleViewMode()
             }
             EditAction.CONVERT -> convertTo()
             EditAction.DELETE_FOREVER -> deleteForever()
