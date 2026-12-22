@@ -5,6 +5,8 @@ import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.graphics.drawable.ColorDrawable
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
@@ -93,6 +95,10 @@ class WidgetNotePickerTest {
                 "Private note body",
                 first.findViewById<TextView>(R.id.Note).text.toString(),
             )
+            // A tap on the free space below a short note opens it
+            tap(widget, 150f, 380f)
+            val tapped = checkNotNull(shadowOf(app).nextStartedActivity)
+            assertEquals(note, tapped.getLongExtra(EXTRA_SELECTED_BASE_NOTE, 0L))
             val dropdown = widget.findViewById<View>(R.id.WidgetNoteDropdown)
             assertEquals(View.VISIBLE, dropdown.visibility)
             assertEquals(View.GONE, widget.findViewById<View>(R.id.WidgetNotePicker).visibility)
@@ -190,6 +196,25 @@ class WidgetNotePickerTest {
             WidgetProvider().onDeleted(app, intArrayOf(widgetId, otherWidgetId))
             runBlocking(Dispatchers.IO) { database.getBaseNoteDao().delete(notes.toLongArray()) }
         }
+    }
+
+    private fun tap(widget: View, x: Float, y: Float) {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val root = FrameLayout(activity)
+        val parent = widget.parent as? ViewGroup
+        val shown = parent ?: widget
+        root.addView(shown, FrameLayout.LayoutParams(300, 400))
+        activity.setContentView(root)
+        ShadowLooper.idleMainLooper()
+        val time = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            MotionEvent.obtain(time, time, action, x, y, 0).let {
+                root.dispatchTouchEvent(it)
+                it.recycle()
+            }
+            ShadowLooper.idleMainLooper()
+        }
+        root.removeView(shown)
     }
 
     private fun awaitTitle(widget: () -> View, title: String) {

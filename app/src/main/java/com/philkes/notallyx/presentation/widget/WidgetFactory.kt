@@ -11,6 +11,7 @@ import android.text.Spanned
 import android.text.style.StyleSpan
 import android.util.TypedValue
 import android.view.View
+import android.view.ViewGroup
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
 import androidx.annotation.RequiresApi
@@ -123,6 +124,13 @@ class WidgetFactory(
         val widget =
             RemoteViews(app.packageName, R.layout.widget).apply {
                 setRemoteAdapter(R.id.ListView, items.build())
+                // All rows are there when the launcher measures the list, so it can end with
+                // them. Taps on the free space below then reach the root and open the note.
+                setViewLayoutHeight(
+                    R.id.ListView,
+                    ViewGroup.LayoutParams.WRAP_CONTENT.toFloat(),
+                    TypedValue.COMPLEX_UNIT_PX,
+                )
             }
         // Measure the collection together so Android can share resources between rows. Reserve
         // space for controls and other Binder traffic. Never send just a prefix of the note.
