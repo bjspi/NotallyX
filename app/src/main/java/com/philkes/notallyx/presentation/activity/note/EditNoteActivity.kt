@@ -79,11 +79,13 @@ import com.philkes.notallyx.presentation.view.note.action.Action
 import com.philkes.notallyx.presentation.view.note.action.AddNoteBottomSheet
 import com.philkes.notallyx.presentation.view.note.applyMarkdownLiveStyle
 import com.philkes.notallyx.presentation.view.note.confirmOpenLink
+import com.philkes.notallyx.presentation.view.note.headings
 import com.philkes.notallyx.presentation.view.note.markdownChapters
 import com.philkes.notallyx.presentation.view.note.markdownHeadings
 import com.philkes.notallyx.presentation.view.note.markdownLiveRanges
 import com.philkes.notallyx.presentation.view.note.markdownRenderedOffset
 import com.philkes.notallyx.presentation.view.note.markdownSourceOffset
+import com.philkes.notallyx.presentation.view.note.prefix
 import com.philkes.notallyx.presentation.view.note.removeMarkdownLiveStyle
 import com.philkes.notallyx.presentation.view.note.renderMarkdown
 import com.philkes.notallyx.presentation.view.note.revealedAt
@@ -619,6 +621,9 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                 binding.EnterBody.selectionStart.coerceAtLeast(0),
                 binding.EnterBody.selectionEnd.coerceAtLeast(0),
                 preferences.markdownBlankLineScale,
+                ranges.headings(source).tableOfContents(tocDepth).associate {
+                    it.heading.start to it.prefix(this).toString()
+                },
             )
         } else {
             liveRanges = null
@@ -738,6 +743,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             preferences.setMarkdownTocDepth(id, depth)
             preferences.setChapterOptions(id, folding, floating)
             displayChapters()
+            scheduleLiveStyle()
             // A section index can refer to a different heading after changing depth.
             sendBroadcast(
                 WidgetProvider.getWidgetShowSectionIntent(id, -1)

@@ -389,6 +389,7 @@ private fun headingSize(level: Int) =
  *
  * @param blankLineScale height of blank lines as in [renderMarkdown]. They never vanish here, the
  *   cursor has to fit in.
+ * @param headingNumbers shown in front of the heading whose text starts at the key
  */
 fun applyMarkdownLiveStyle(
     text: Editable,
@@ -396,6 +397,7 @@ fun applyMarkdownLiveStyle(
     revealStart: Int,
     revealEnd: Int,
     blankLineScale: Float = 1f,
+    headingNumbers: Map<Int, String> = emptyMap(),
 ) {
     text.getSpans(0, text.length, MarkdownLiveSpan::class.java).forEach { text.removeSpan(it) }
     val source = text.toString()
@@ -404,9 +406,25 @@ fun applyMarkdownLiveStyle(
         source.indexOf('\n', revealEnd.coerceIn(0, source.length)).let {
             if (it < 0) source.length else it
         }
+    val headings = ranges.filter { it.kind == LiveKind.HEADING }.associateBy { it.start }
     ranges.forEach { range ->
         if (range.end > text.length) return@forEach
-        if (range.replacesSource && range.start <= to && range.end >= from) return@forEach
+        val revealed = range.replacesSource && range.start <= to && range.end >= from
+        val number = headingNumbers[range.end].takeIf { range.kind == LiveKind.HIDE }
+        if (number != null) {
+            // The number takes the place of the "#", or stands before it on the cursor line
+            val symbol = LiveSymbolSpan(if (revealed) number + source[range.start] else number)
+            val end = if (revealed) range.start + 1 else range.end
+            text.setSpan(symbol, range.start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            text.setSpan(
+                LiveTypefaceSpan(Typeface.BOLD, headingSize(headings[range.end]?.level ?: 0)),
+                range.start,
+                range.end,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+            return@forEach
+        }
+        if (revealed) return@forEach
         val span: Any =
             when (range.kind) {
                 LiveKind.HIDE -> LiveHideSpan()
@@ -435,6 +453,13 @@ fun applyMarkdownLiveStyle(
         }
     }
 }
+
+/** The headings of [source] by their position, as [markdownHeadings] has them of the rendering. */
+fun List<LiveRange>.headings(source: String): List<MarkdownHeading> = filter {
+    it.kind == LiveKind.HEADING
+}
+    .map { MarkdownHeading(it.level, source.substring(it.start, it.end).trim(), it.start) }
+    .filter { it.title.isNotEmpty() }
 
 /** Removes the live preview, for showing the plain Markdown source. */
 fun removeMarkdownLiveStyle(text: Editable) {

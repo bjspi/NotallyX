@@ -4,6 +4,7 @@ import android.graphics.Typeface
 import android.text.SpannableStringBuilder
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.style.ReplacementSpan
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -85,6 +86,30 @@ class MarkdownLiveStyleTest {
                 .setUseLineSpacingFromFallbacks(true)
                 .build()
         return (0 until layout.lineCount).map { layout.getLineBottom(it) - layout.getLineTop(it) }
+    }
+
+    @Test
+    fun chapterNumbersStayWithAndWithoutTheCursor() {
+        val source = "# Eins\n## **Zwei**\nText\n# Drei"
+        val ranges = markdownLiveRanges(source)
+        val entries = ranges.headings(source).tableOfContents(2)
+        val rendered = (renderMarkdown(source).markdownHeadings()).tableOfContents(2)
+        assertEquals(rendered.map { it.number }, entries.map { it.number })
+
+        val text = SpannableStringBuilder(source)
+        val numbers = entries.associate { it.heading.start to "${it.number}) " }
+        applyMarkdownLiveStyle(text, ranges, 3, 3, 1f, numbers)
+        // In place of the whole syntax, on the cursor line only of its first character
+        val shown =
+            text.getSpans(0, text.length, ReplacementSpan::class.java).map {
+                text.getSpanStart(it) to text.getSpanEnd(it)
+            }
+        assertTrue(
+            shown.containsAll(
+                listOf(0 to 1, 7 to 10, source.indexOf("# Drei") to source.length - 4)
+            )
+        )
+        assertEquals(source, text.toString())
     }
 
     @Test
