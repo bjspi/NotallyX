@@ -4,6 +4,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="?android:colorBackground"
+    android:clipToOutline="true"
     android:orientation="vertical"
     android:theme="@style/AppTheme">
 
@@ -12,6 +13,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="end|center_vertical"
+        android:paddingEnd="4dp"
         android:orientation="horizontal"
         android:visibility="gone">
 
@@ -32,7 +34,7 @@
                 android:ellipsize="end"
                 android:fontFamily="sans-serif-medium"
                 android:maxLines="1"
-                android:paddingStart="8dp"
+                android:paddingStart="16dp"
                 android:textAppearance="?attr/textAppearanceBodyLarge"
                 android:textColor="?android:textColorPrimary" />
 

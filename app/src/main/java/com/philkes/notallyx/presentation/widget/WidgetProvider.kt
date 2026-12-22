@@ -519,6 +519,7 @@ class WidgetProvider : AppWidgetProvider() {
                             preferences,
                         )
                     setInt(R.id.Layout, "setBackgroundColor", backgroundColor)
+                    roundWidgetCorners()
                     setTextColor(R.id.WidgetTitle, controlsColor)
                     setInt(R.id.ChangeNote, "setColorFilter", controlsColor)
                     setInt(R.id.WidgetNewNote, "setColorFilter", controlsColor)
@@ -572,6 +573,7 @@ class WidgetProvider : AppWidgetProvider() {
                 openNotePickers.remove(id)
                 val view =
                     RemoteViews(context.packageName, R.layout.widget_locked).apply {
+                        roundWidgetCorners()
                         header?.let {
                             val lockedPendingIntent =
                                 context.getWidgetOpenNotePendingIntent(noteId, it.type)
@@ -977,5 +979,17 @@ class WidgetProvider : AppWidgetProvider() {
         internal const val ACTION_PICK_WIDGET_NOTE = "com.philkes.notallyx.ACTION_PICK_WIDGET_NOTE"
         const val EXTRA_POSITION = "notallyx.intent.extra.com.philkes.notallyx.EXTRA_POSITION"
         internal const val EXTRA_TEXT_OFFSET = "com.philkes.notallyx.EXTRA_WIDGET_TEXT_OFFSET"
+    }
+}
+
+private const val WIDGET_CORNER_RADIUS_DP = 24f
+
+private fun RemoteViews.roundWidgetCorners() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        setViewOutlinePreferredRadius(
+            R.id.Layout,
+            WIDGET_CORNER_RADIUS_DP,
+            TypedValue.COMPLEX_UNIT_DIP,
+        )
     }
 }

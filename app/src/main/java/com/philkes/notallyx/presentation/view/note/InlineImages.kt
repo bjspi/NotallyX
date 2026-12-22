@@ -4,14 +4,16 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.graphics.RectF
-import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ImageSpan
 import android.util.Log
+import androidx.core.graphics.drawable.RoundedBitmapDrawableFactory
 import com.bumptech.glide.Glide
 import com.philkes.notallyx.data.model.FileAttachment
+import com.philkes.notallyx.presentation.dp
 import com.philkes.notallyx.utils.SUBFOLDER_IMAGES
 import com.philkes.notallyx.utils.resolveAttachmentFile
 import java.io.File
@@ -39,8 +41,8 @@ data class InlineImage(
 )
 
 /** Shows an [InlineImage] in place of its marker. */
-class InlineImageSpan(bitmap: BitmapDrawable, val image: InlineImage) :
-    ImageSpan(bitmap, ALIGN_BOTTOM)
+class InlineImageSpan(drawable: Drawable, val image: InlineImage) :
+    ImageSpan(drawable, ALIGN_BOTTOM)
 
 object InlineImages {
     /**
@@ -252,7 +254,8 @@ object InlineImages {
             load(context, image.name, textWidth * image.widthPercent / 100, image.crop)
                 ?: return null
         val drawable =
-            BitmapDrawable(context.resources, bitmap).apply {
+            RoundedBitmapDrawableFactory.create(context.resources, bitmap).apply {
+                cornerRadius = CORNER_RADIUS_DP.dp.toFloat()
                 setBounds(0, 0, bitmap.width, bitmap.height)
             }
         return InlineImageSpan(drawable, image)
@@ -271,6 +274,7 @@ object InlineImages {
             ?: getSpans((offset - 1).coerceAtLeast(0), offset, InlineImageSpan::class.java)
                 .firstOrNull()
 
+    const val CORNER_RADIUS_DP = 12
     private const val MAX_ASPECT_RATIO = 4
     private const val MAX_FULL_WIDTH = 2048
     private const val TAG = "InlineImages"

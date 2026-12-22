@@ -5,7 +5,7 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="horizontal"
-    android:paddingStart="8dp"
+    android:paddingStart="16dp"
     android:paddingTop="4dp"
     android:paddingEnd="16dp"
     android:paddingBottom="4dp"
@@ -17,6 +17,7 @@
         android:layout_height="wrap_content"
         android:layout_weight="100"
         android:adjustViewBounds="true"
+        android:clipToOutline="true"
         android:contentDescription="@string/inline_image"
         android:scaleType="fitStart" />
 

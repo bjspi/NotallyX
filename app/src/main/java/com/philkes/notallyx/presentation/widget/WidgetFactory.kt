@@ -257,7 +257,7 @@ class WidgetFactory(
                     isTocRow -> 2.dp
                     else -> 0
                 }
-            setViewPadding(R.id.LinearLayout, 8.dp, if (position == 0) 4.dp else 0, 16.dp, 0)
+            setViewPadding(R.id.LinearLayout, 16.dp, if (position == 0) 4.dp else 0, 16.dp, 0)
             setViewPadding(R.id.Note, indent, if (collapsed == null) 0 else 4.dp, 0, bottom)
         }
     }
@@ -270,6 +270,13 @@ class WidgetFactory(
                 minOf(app.resources.displayMetrics.widthPixels, MAX_IMAGE_WIDTH) *
                     image.widthPercent / 100
             val bitmap = InlineImages.load(app, image.name, width, image.crop, MAX_IMAGE_PIXELS)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                setViewOutlinePreferredRadius(
+                    R.id.InlineImage,
+                    InlineImages.CORNER_RADIUS_DP.toFloat(),
+                    TypedValue.COMPLEX_UNIT_DIP,
+                )
+            }
             if (bitmap != null) setImageViewBitmap(R.id.InlineImage, bitmap)
             else setImageViewResource(R.id.InlineImage, R.drawable.add_images)
             setFloat(R.id.ImageRow, "setWeightSum", 100f * 100f / image.widthPercent)
