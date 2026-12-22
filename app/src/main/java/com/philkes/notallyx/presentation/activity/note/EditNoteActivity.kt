@@ -77,6 +77,7 @@ import com.philkes.notallyx.presentation.view.note.TextFormattingAdapter
 import com.philkes.notallyx.presentation.view.note.action.Action
 import com.philkes.notallyx.presentation.view.note.action.AddNoteBottomSheet
 import com.philkes.notallyx.presentation.view.note.applyMarkdownLiveStyle
+import com.philkes.notallyx.presentation.view.note.confirmOpenLink
 import com.philkes.notallyx.presentation.view.note.markdownChapters
 import com.philkes.notallyx.presentation.view.note.markdownHeadings
 import com.philkes.notallyx.presentation.view.note.markdownLiveRanges
@@ -85,6 +86,7 @@ import com.philkes.notallyx.presentation.view.note.markdownSourceOffset
 import com.philkes.notallyx.presentation.view.note.removeMarkdownLiveStyle
 import com.philkes.notallyx.presentation.view.note.renderMarkdown
 import com.philkes.notallyx.presentation.view.note.revealedAt
+import com.philkes.notallyx.presentation.view.note.setYoutubePreview
 import com.philkes.notallyx.presentation.view.note.tableOfContents
 import com.philkes.notallyx.presentation.viewmodel.preference.EditAction
 import com.philkes.notallyx.presentation.viewmodel.preference.NotallyXPreferences.Companion.DEFAULT_TOC_DEPTH
@@ -1647,6 +1649,10 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         // Detected plain text URLs are no span of the text and cannot be edited or removed
         val spanInText = (text as? Spanned)?.getSpanStart(span)?.let { it >= 0 } == true
         val editable = canEdit && !fromPreview && spanInText
+        if (!isNoteLink && !editable) {
+            confirmOpenLink(span.url).show()
+            return
+        }
         val items =
             if (isNoteLink) {
                 if (editable) {
@@ -1658,14 +1664,12 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                     )
                 } else arrayOf(getString(R.string.open_note))
             } else {
-                if (editable) {
-                    arrayOf(
-                        getString(R.string.open_link),
-                        getString(R.string.copy),
-                        getString(R.string.remove_link),
-                        getString(R.string.edit),
-                    )
-                } else arrayOf(getString(R.string.open_link), getString(R.string.copy))
+                arrayOf(
+                    getString(R.string.open_link),
+                    getString(R.string.copy),
+                    getString(R.string.remove_link),
+                    getString(R.string.edit),
+                )
             }
         val title =
             if (isNoteLink) {
@@ -1677,6 +1681,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             } else span.url
         MaterialAlertDialogBuilder(this)
             .setTitle(title)
+            .setYoutubePreview(span.url)
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> openLink(span)

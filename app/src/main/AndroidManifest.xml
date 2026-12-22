@@ -6,6 +6,8 @@
     <uses-permission
         android:name="android.permission.ACCESS_NETWORK_STATE"
         tools:node="remove" />
+    <!-- Only for the preview image and title shown when a YouTube link is tapped -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
@@ -152,6 +154,13 @@
             android:taskAffinity="${applicationId}.widgetListItem"
             android:theme="@style/AppTheme.WidgetDialog"
             android:windowSoftInputMode="stateVisible|adjustResize" />
+
+        <activity
+            android:name=".presentation.widget.WidgetLinkActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity="${applicationId}.widgetLink"
+            android:theme="@style/AppTheme.WidgetDialog" />
 
         <activity android:name=".presentation.activity.note.PlayAudioActivity" />
 

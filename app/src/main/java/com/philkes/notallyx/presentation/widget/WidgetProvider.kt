@@ -4,7 +4,6 @@ import android.app.Application
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
-import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
@@ -14,7 +13,6 @@ import android.os.Build
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
-import android.widget.Toast
 import androidx.core.content.ContextCompat
 import com.philkes.notallyx.NotallyXApplication
 import com.philkes.notallyx.R
@@ -196,13 +194,7 @@ class WidgetProvider : AppWidgetProvider() {
 
     private fun openLink(context: Context, intent: Intent) {
         val url = intent.getStringExtra(EXTRA_URL) ?: return
-        val view =
-            Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        try {
-            context.startActivity(view)
-        } catch (e: ActivityNotFoundException) {
-            Toast.makeText(context, R.string.cant_open_link, Toast.LENGTH_SHORT).show()
-        }
+        context.startActivity(WidgetLinkActivity.intent(context, url))
     }
 
     private fun handleNotePicker(context: Context, intent: Intent) {
