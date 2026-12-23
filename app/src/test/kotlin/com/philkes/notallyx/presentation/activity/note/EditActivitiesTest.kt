@@ -1,6 +1,8 @@
 package com.philkes.notallyx.presentation.activity.note
 
+import android.app.Application
 import android.content.Intent
+import android.graphics.Rect
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.TextView
@@ -18,6 +20,7 @@ import com.philkes.notallyx.databinding.ActivityEditBinding
 import com.philkes.notallyx.presentation.activity.note.EditActivity.Companion.EXTRA_SELECTED_BASE_NOTE
 import com.philkes.notallyx.presentation.hideKeyboard
 import com.philkes.notallyx.presentation.viewmodel.preference.EditAction
+import com.philkes.notallyx.presentation.widget.WidgetProvider
 import com.philkes.notallyx.test.FakeAndroidKeyStore
 import com.philkes.notallyx.test.context
 import com.philkes.notallyx.test.createListItem
@@ -186,6 +189,64 @@ class EditActivitiesTest {
         ShadowLooper.idleMainLooper()
         // At its heading there is nothing to repeat
         scenario.onActivity { assertFalse(it.binding.StickyChapter.isVisible) }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a note opens scrolled like the widget it was tapped in`() {
+        val rendered = "Chapter\n" + (1..120).joinToString("\n") { "Line $it" }
+        val id = insert(createBaseNote(body = "# $rendered").copy(format = NoteFormat.MARKDOWN))
+        // Where the tapped row was on screen, and the lines the widget showed above it. In the last
+        // widget these are more than fit above the row in the larger text of the app.
+        for ((tappedY, linesAbove) in listOf(0 to 0, 120 to 4, 200 to 8, 5000 to null)) {
+            val tap =
+                WidgetProvider.getWidgetOpenNoteIntent(Type.NOTE, id, rendered.indexOf("Line 80"))
+            tap.sourceBounds = Rect(0, tappedY, 320, tappedY + 20)
+            WidgetProvider().onReceive(context, tap)
+            val intent = shadowOf(context as Application).nextStartedActivity
+            ActivityScenario.launch<EditNoteActivity>(intent).use { scenario ->
+                waitFor(scenario) { it.binding.ScrollView.scrollY > 0 }
+                scenario.onActivity { activity ->
+                    val preview = activity.binding.MarkdownPreview
+                    val scroll = activity.binding.ScrollView
+                    fun y(line: Int): Int {
+                        val offset = preview.text.indexOf("Line $line")
+                        val top = preview.layout.getLineTop(preview.layout.getLineForOffset(offset))
+                        return preview.top + preview.totalPaddingTop + top - scroll.scrollY
+                    }
+                    val location = IntArray(2).also { scroll.getLocationOnScreen(it) }
+                    val top = location[1]
+                    activity.binding.BottomAppBarLayout.getLocationOnScreen(location)
+                    val bottom = location[1] - top - preview.lineHeight
+                    assertTrue("Tapped row at ${y(80)}", y(80) in 0..bottom)
+                    if (linesAbove == null) {
+                        assertTrue(y(80) > bottom - 3 * preview.lineHeight)
+                    } else {
+                        // Right below the chapter, not covered by it
+                        assertTrue(activity.binding.StickyChapter.isVisible)
+                        val covered = activity.binding.StickyChapter.height
+                        val first = y(80 - linesAbove)
+                        assertTrue("Top at $first", first in covered..covered + 48)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a note tapped in a widget that is not scrolled opens at its start`() {
+        val body = (1..120).joinToString("\n") { "Line $it" }
+        val id = insert(createBaseNote(body = body).copy(format = NoteFormat.MARKDOWN))
+        val tap = WidgetProvider.getWidgetOpenNoteIntent(Type.NOTE, id, body.indexOf("Line 3"))
+        tap.sourceBounds = Rect(0, 100, 320, 120)
+        WidgetProvider().onReceive(context, tap)
+        val intent = shadowOf(context as Application).nextStartedActivity
+        ActivityScenario.launch<EditNoteActivity>(intent).use { scenario ->
+            waitFor(scenario) { it.binding.MarkdownPreview.text.isNotEmpty() }
+            ShadowLooper.idleMainLooper()
+            scenario.onActivity { assertEquals(0, it.binding.ScrollView.scrollY) }
+        }
     }
 
     @Test

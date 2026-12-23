@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.util.TypedValue
@@ -27,6 +28,7 @@ import com.philkes.notallyx.presentation.activity.main.MainActivity
 import com.philkes.notallyx.presentation.activity.note.EditActivity.Companion.EXTRA_SELECTED_BASE_NOTE
 import com.philkes.notallyx.presentation.activity.note.EditListActivity
 import com.philkes.notallyx.presentation.activity.note.EditNoteActivity
+import com.philkes.notallyx.presentation.dp
 import com.philkes.notallyx.presentation.extractColor
 import com.philkes.notallyx.presentation.getContrastFontColor
 import com.philkes.notallyx.presentation.view.note.markdownChapters
@@ -510,7 +512,9 @@ class WidgetProvider : AppWidgetProvider() {
                     setOnClickPendingIntent(R.id.Empty, selectNote)
                     setPendingIntentTemplate(
                         R.id.ListView,
-                        Intent(context, WidgetProvider::class.java).asPendingIntent(context),
+                        Intent(context, WidgetProvider::class.java)
+                            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                            .asPendingIntent(context, id),
                     )
 
                     val (backgroundColor, controlsColor) =
@@ -765,6 +769,34 @@ class WidgetProvider : AppWidgetProvider() {
             }
         }
 
+        /**
+         * How much of the note the widget showed above the row that was tapped to open [intent].
+         * The launcher does not tell where on the [screen] the widget is, so this estimates it.
+         *
+         * @param screen from below the status bar to the bottom
+         */
+        internal fun spaceAboveTappedRow(context: Context, intent: Intent, screen: IntRange): Int? {
+            val row = intent.sourceBounds ?: return null
+            val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0)
+            val portrait =
+                context.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+            val height =
+                AppWidgetManager.getInstance(context)
+                    .getAppWidgetOptions(id)
+                    ?.getInt(
+                        if (portrait) AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT
+                        else AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT
+                    )
+                    ?.takeIf { it > CONTROLS_HEIGHT_DP }
+                    ?.dp
+            val controls = CONTROLS_HEIGHT_DP.dp
+            if (height == null) return (row.top - screen.first - controls).coerceAtLeast(0)
+            // Most of the space a widget leaves free is below it, for the dock and the page dots
+            val free = (screen.last - screen.first - height).coerceAtLeast(0)
+            val listTop = screen.first + free * 3 / 10 + controls
+            return (row.top - listTop).coerceIn(0, height - controls)
+        }
+
         fun getWidgetCheckedChangeIntent(listNoteId: Long, position: Int, item: ListItem): Intent {
             return Intent().apply {
                 action = ACTION_CHECKED_CHANGED
@@ -815,10 +847,10 @@ class WidgetProvider : AppWidgetProvider() {
             data = Uri.parse(toUri(Intent.URI_INTENT_SCHEME))
         }
 
-        private fun Intent.asPendingIntent(context: Context): PendingIntent =
+        private fun Intent.asPendingIntent(context: Context, widgetId: Int): PendingIntent =
             PendingIntent.getBroadcast(
                 context,
-                0,
+                widgetId,
                 this,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
             )
@@ -924,6 +956,8 @@ class WidgetProvider : AppWidgetProvider() {
             intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
             originalIntent?.let {
                 intent.data = it.data
+                // Where the tapped row is on screen, see spaceAboveTappedRow
+                intent.sourceBounds = it.sourceBounds
                 val offset = it.getIntExtra(EXTRA_TEXT_OFFSET, -1)
                 if (offset >= 0) intent.putExtra(EXTRA_TEXT_OFFSET, offset)
             }
@@ -978,6 +1012,7 @@ class WidgetProvider : AppWidgetProvider() {
             "com.philkes.notallyx.ACTION_TOGGLE_NOTE_CHOICES"
         internal const val ACTION_PICK_WIDGET_NOTE = "com.philkes.notallyx.ACTION_PICK_WIDGET_NOTE"
         const val EXTRA_POSITION = "notallyx.intent.extra.com.philkes.notallyx.EXTRA_POSITION"
+        private const val CONTROLS_HEIGHT_DP = 48
         internal const val EXTRA_TEXT_OFFSET = "com.philkes.notallyx.EXTRA_WIDGET_TEXT_OFFSET"
     }
 }

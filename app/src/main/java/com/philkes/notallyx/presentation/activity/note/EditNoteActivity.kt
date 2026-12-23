@@ -11,6 +11,7 @@ import android.text.Spannable
 import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -19,6 +20,7 @@ import android.text.style.LeadingMarginSpan
 import android.text.style.StyleSpan
 import android.text.style.TtsSpan
 import android.text.style.URLSpan
+import android.util.TypedValue
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.View.GONE
@@ -97,6 +99,7 @@ import com.philkes.notallyx.presentation.view.note.setYoutubePreview
 import com.philkes.notallyx.presentation.view.note.stickyHeading
 import com.philkes.notallyx.presentation.view.note.tableOfContents
 import com.philkes.notallyx.presentation.viewmodel.preference.NotallyXPreferences.Companion.DEFAULT_TOC_DEPTH
+import com.philkes.notallyx.presentation.viewmodel.preference.displayBodySize
 import com.philkes.notallyx.presentation.viewmodel.preference.markdownBlankLineScale
 import com.philkes.notallyx.presentation.widget.WidgetProvider
 import com.philkes.notallyx.presentation.withAlpha
@@ -289,6 +292,18 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         }
     }
 
+    private val View.screenY: Int
+        get() = IntArray(2).also { getLocationOnScreen(it) }[1]
+
+    /** Height of the visible area. The bottom bar overlaps the end of the scroll view. */
+    private val visibleHeight: Int
+        get() {
+            val scroll = binding.ScrollView
+            val bar = binding.BottomAppBarLayout
+            return if (bar.isShown) minOf(scroll.height, bar.screenY - scroll.screenY)
+            else scroll.height
+        }
+
     /**
      * The height closest to [y] at which the line of [offset] is fully visible, with a margin. An
      * image line is shown whole instead.
@@ -297,13 +312,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         val layout = view.layout ?: return y
         val line = layout.getLineForOffset(offset.coerceIn(0, layout.text.length))
         val height = layout.getLineBottom(line) - layout.getLineTop(line)
-        // The bottom bar overlaps the end of the scroll view
-        val scrollLocation = IntArray(2).also { binding.ScrollView.getLocationOnScreen(it) }
-        val barLocation = IntArray(2).also { binding.BottomAppBarLayout.getLocationOnScreen(it) }
-        val visible =
-            if (binding.BottomAppBarLayout.isShown) {
-                minOf(binding.ScrollView.height, barLocation[1] - scrollLocation[1])
-            } else binding.ScrollView.height
+        val visible = visibleHeight
         // By the text height: a line holding an image is as tall as the image
         val margin = view.lineHeight * 2
         val top = chapterInset(view.contentY(line))
@@ -647,7 +656,10 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         }
     }
 
-    /** Widget offsets refer to the displayed text, including any Markdown rendering. */
+    /**
+     * Shows the note scrolled like the widget it was opened from, with the tapped row in view.
+     * Widget offsets refer to the displayed text, including any Markdown rendering.
+     */
     private fun scrollToWidgetRow() {
         val widgetOffset = pendingWidgetOffset ?: return
         pendingWidgetOffset = null
@@ -659,9 +671,50 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         binding.ScrollView.doOnPreDraw {
             val layout = body.layout ?: return@doOnPreDraw
             if (offset > layout.text.length || !body.isVisible) return@doOnPreDraw
-            val line = layout.getLineForOffset(offset)
-            scrollToLine(body.contentY(line))
+            val rowY = body.contentY(layout.getLineForOffset(offset))
+            val top = widgetTop(body, offset)
+            // A widget that is not scrolled starts with the note, like the app with its title
+            val topY = if (top == 0) 0 else body.contentY(layout.getLineForOffset(top))
+            val y = rowY - topY + chapterInset(topY)
+            // The text is larger than in the widget, prefer the whole row over the text at the top
+            val end = TextUtils.indexOf(layout.text, '\n', offset)
+            val rowEnd = if (end < 0) layout.text.length else end
+            val rowHeight = body.contentY(layout.getLineForOffset(rowEnd)) - rowY
+            val uncut = visibleLineY(body, rowEnd, y + rowHeight) - rowHeight
+            keepLineAt(body, offset, visibleLineY(body, offset, uncut))
         }
+    }
+
+    /**
+     * The offset in the text of [body] that was at the top of the widget when the row at [offset]
+     * was tapped, found by laying out the text above as the widget does.
+     */
+    private fun widgetTop(body: TextView, offset: Int): Int {
+        val screen = binding.Toolbar.screenY..binding.root.screenY + binding.root.height
+        val space = WidgetProvider.spaceAboveTappedRow(this, intent, screen)
+        val row = intent.sourceBounds
+        if (space == null || row == null) return offset
+        val text = body.text
+        // The number of a heading is in front of its offset
+        val rowStart = if (offset == 0) 0 else TextUtils.lastIndexOf(text, '\n', offset - 1) + 1
+        if (rowStart == 0) return offset
+        // More than fits on a screen, the text further up does not matter
+        val from =
+            TextUtils.lastIndexOf(text, '\n', (rowStart - MAX_WIDGET_TEXT).coerceAtLeast(0)) + 1
+        val paint = TextPaint(body.paint)
+        paint.textSize =
+            TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_SP,
+                notallyModel.textSize.displayBodySize,
+                resources.displayMetrics,
+            )
+        val width = (row.width() - 2 * WIDGET_PADDING_DP.dp).coerceAtLeast(1)
+        // Without the line break before the row, which would add an empty line
+        val above =
+            StaticLayout.Builder.obtain(text, minOf(from, rowStart - 1), rowStart - 1, paint, width)
+                .setLineSpacing(0f, WIDGET_LINE_SPACING)
+                .build()
+        return above.getLineStart(above.getLineForVertical((above.height - space).coerceAtLeast(0)))
     }
 
     private fun updateEditText() {
@@ -1896,6 +1949,9 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         private const val EXTRA_SELECTION_START = "notallyx.intent.extra.EXTRA_SELECTION_START"
         private const val EXTRA_EDITING_MARKDOWN = "notallyx.intent.extra.EXTRA_EDITING_MARKDOWN"
         private const val CROP_PREVIEW_WIDTH = 1080
+        private const val MAX_WIDGET_TEXT = 5000
+        private const val WIDGET_PADDING_DP = 16
+        private const val WIDGET_LINE_SPACING = 1.1f
         private const val KEYBOARD_SETTLE_MS = 1500L
         private const val EXTRA_SELECTION_END = "notallyx.intent.extra.EXTRA_SELECTION_END"
     }
