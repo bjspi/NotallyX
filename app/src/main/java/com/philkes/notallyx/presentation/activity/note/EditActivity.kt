@@ -1066,6 +1066,8 @@ abstract class EditActivity(private val type: Type) : LockedActivity<ActivityEdi
                 setBackgroundColor(colorInt)
                 setControlsContrastColorForAllViews(colorInt)
             }
+            StickyChapter.setBackgroundColor(colorInt)
+            StickyChapter.setControlsContrastColorForAllViews(colorInt)
             root.setBackgroundColor(colorInt)
             MainListView.setBackgroundColor(colorInt)
             CheckedListView.setBackgroundColor(colorInt)
@@ -1111,6 +1113,7 @@ abstract class EditActivity(private val type: Type) : LockedActivity<ActivityEdi
         binding.Date.setTextSizeSp(notallyModel.textSize.displaySmallerSize)
         binding.EnterBody.setTextSizeSp(notallyModel.textSize.editBodySize)
         binding.MarkdownPreview.setTextSizeSp(notallyModel.textSize.editBodySize)
+        binding.StickyChapterTitle.setTextSizeSp(notallyModel.textSize.editBodySize)
 
         setupImages()
         setupFiles()

@@ -27,6 +27,9 @@ class NoteScrollView(context: Context, attrs: AttributeSet) :
 
     var onTouchDown: (() -> Unit)? = null
 
+    /** How much of the top something covers once scrolled to `y`. The cursor stays clear of it. */
+    var coveredTop: ((y: Int) -> Int)? = null
+
     private var focusChanged = false
 
     private inline fun keepingScroll(keep: Boolean, block: () -> Unit) {
@@ -57,8 +60,10 @@ class NoteScrollView(context: Context, attrs: AttributeSet) :
         immediate: Boolean,
     ): Boolean {
         if (isHeld) return false
+        val uncovered =
+            Rect(rectangle).apply { top -= coveredTop?.invoke(child.top + rectangle.top) ?: 0 }
         // An animated scroll would go on after the text was placed and move it again
-        return super.requestChildRectangleOnScreen(child, rectangle, immediate || followsCursorOnly)
+        return super.requestChildRectangleOnScreen(child, uncovered, immediate || followsCursorOnly)
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {

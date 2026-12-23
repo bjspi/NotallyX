@@ -3,6 +3,7 @@ package com.philkes.notallyx.presentation.activity.note
 import android.content.Intent
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.TextView
 import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -13,6 +14,7 @@ import com.philkes.notallyx.data.imports.google.GoogleKeepImporterTest.Companion
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.NoteFormat
 import com.philkes.notallyx.data.model.Type
+import com.philkes.notallyx.databinding.ActivityEditBinding
 import com.philkes.notallyx.presentation.activity.note.EditActivity.Companion.EXTRA_SELECTED_BASE_NOTE
 import com.philkes.notallyx.presentation.hideKeyboard
 import com.philkes.notallyx.presentation.viewmodel.preference.EditAction
@@ -21,15 +23,18 @@ import com.philkes.notallyx.test.context
 import com.philkes.notallyx.test.createListItem
 import com.philkes.notallyx.test.database
 import com.philkes.notallyx.test.waitUntil
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.SQLiteMode
 import org.robolectric.shadows.ShadowLooper
 
@@ -122,6 +127,65 @@ class EditActivitiesTest {
             assertToggle(scenario, R.string.edit) { it.binding.MarkdownPreview.isVisible }
             scenario.onActivity { assertEquals("# A\n**b**", it.notallyModel.body.toString()) }
         }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `the current chapter stays on top while scrolling and leads back to its heading`() {
+        val text = List(60) { "Line" }.joinToString("\n")
+        val body = "# One\n$text\n## **Two**\n$text\n# Three\n$text"
+        val id = insert(createBaseNote(title = "T", body = body).copy(format = NoteFormat.MARKDOWN))
+        launch<EditNoteActivity>(id).use { scenario ->
+            waitFor(scenario) { it.binding.MarkdownPreview.text.contains("Three") }
+            assertStickyChapter(scenario) { it.MarkdownPreview }
+            // The same in the editor
+            assertToggle(scenario, R.string.markdown_source) { it.binding.EnterBody.isVisible }
+            // Switching holds the text in place for a moment
+            ShadowLooper.idleMainLooper(2, TimeUnit.SECONDS)
+            assertStickyChapter(scenario) { it.EnterBody }
+        }
+    }
+
+    private fun assertStickyChapter(
+        scenario: ActivityScenario<EditNoteActivity>,
+        body: (ActivityEditBinding) -> TextView,
+    ) {
+        fun scrollTo(y: (ActivityEditBinding) -> Int) {
+            scenario.onActivity { it.binding.apply { ScrollView.scrollTo(0, y(this)) } }
+            ShadowLooper.idleMainLooper()
+        }
+        fun ActivityEditBinding.headingY(title: String): Int {
+            val view = body(this)
+            val line = view.layout.getLineForOffset(view.text.indexOf(title))
+            return view.top + view.totalPaddingTop + view.layout.getLineTop(line)
+        }
+        scrollTo { 0 }
+        scenario.onActivity { assertFalse(it.binding.StickyChapter.isVisible) }
+
+        scrollTo { it.headingY("Three") - 300 }
+        scenario.onActivity {
+            assertTrue(it.binding.StickyChapter.isVisible)
+            assertEquals("1.1) Two", it.binding.StickyChapterTitle.text.toString())
+            assertEquals(0f, it.binding.StickyChapter.translationY)
+        }
+
+        // The next heading pushes it out
+        scrollTo { it.headingY("Three") - 10 }
+        scenario.onActivity {
+            assertEquals(
+                10f - it.binding.StickyChapter.height,
+                it.binding.StickyChapter.translationY,
+            )
+            it.binding.StickyChapter.performClick()
+        }
+        waitFor(scenario) {
+            // Robolectric draws no frames, which would move the animated scroll on
+            it.binding.ScrollView.computeScroll()
+            it.binding.run { ScrollView.scrollY == headingY("Two") }
+        }
+        ShadowLooper.idleMainLooper()
+        // At its heading there is nothing to repeat
+        scenario.onActivity { assertFalse(it.binding.StickyChapter.isVisible) }
     }
 
     @Test

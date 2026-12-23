@@ -75,6 +75,33 @@ internal fun List<MarkdownChapter>.revealedAt(
             .map { it.start }
             .toSet()
 
+/**
+ * The heading that stays at the top of the visible area while scrolling through its chapter.
+ *
+ * @param top where the heading itself is in the scrolled content
+ * @param shift how far the next heading has pushed it out, 0 or negative
+ */
+internal data class StickyHeading(val index: Int, val top: Int, val shift: Int)
+
+/**
+ * @param headings from the top to the bottom of each heading in the scrolled content
+ * @param end where the last chapter ends in the scrolled content
+ * @param height of the view showing the sticky heading
+ */
+internal fun stickyHeading(
+    headings: List<IntRange>,
+    end: Int,
+    scrollY: Int,
+    height: Int,
+): StickyHeading? {
+    // A heading taller than the view scrolls on until the view covers the rest of it
+    val index = headings.indexOfLast { scrollY > maxOf(it.first, it.last - height) }
+    if (index < 0) return null
+    val next = headings.getOrNull(index + 1)?.first ?: end
+    val shift = minOf(0, next - scrollY - height)
+    return StickyHeading(index, headings[index].first, shift).takeIf { shift > -height }
+}
+
 /** Source taps and widget jumps use offsets before numbers, arrows and folding are applied. */
 internal class ChapterPreview(
     context: Context,
@@ -89,6 +116,7 @@ internal class ChapterPreview(
     private data class Segment(val original: Int, val visible: Int)
 
     private val segments = mutableListOf(Segment(0, 0))
+    private val hidden = chapters.filter { it.start in folded }.map { it.contentStart until it.end }
     val text = SpannableStringBuilder()
 
     init {
@@ -131,6 +159,9 @@ internal class ChapterPreview(
         }
         text.append(rendered, from, rendered.length)
     }
+
+    /** Whether [offset] is inside a folded chapter, so it has no visible offset. */
+    fun isFolded(offset: Int) = hidden.any { offset in it }
 
     fun visibleOffset(offset: Int): Int {
         val segment = segments.last { it.original <= offset }

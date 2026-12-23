@@ -12,6 +12,7 @@ import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextPaint
+import android.text.TextUtils
 import android.text.TextWatcher
 import android.text.style.ClickableSpan
 import android.text.style.LeadingMarginSpan
@@ -30,9 +31,11 @@ import androidx.appcompat.widget.TooltipCompat
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.doOnLayout
 import androidx.core.view.doOnPreDraw
+import androidx.core.view.isInvisible
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePaddingRelative
+import androidx.core.widget.NestedScrollView
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.button.MaterialButton
@@ -74,6 +77,7 @@ import com.philkes.notallyx.presentation.view.note.MarkdownChapter
 import com.philkes.notallyx.presentation.view.note.MarkdownHeading
 import com.philkes.notallyx.presentation.view.note.MarkdownTocEntry
 import com.philkes.notallyx.presentation.view.note.NoteLinesDrawable
+import com.philkes.notallyx.presentation.view.note.StickyHeading
 import com.philkes.notallyx.presentation.view.note.TextFormattingAdapter
 import com.philkes.notallyx.presentation.view.note.action.Action
 import com.philkes.notallyx.presentation.view.note.action.AddNoteBottomSheet
@@ -90,6 +94,7 @@ import com.philkes.notallyx.presentation.view.note.removeMarkdownLiveStyle
 import com.philkes.notallyx.presentation.view.note.renderMarkdown
 import com.philkes.notallyx.presentation.view.note.revealedAt
 import com.philkes.notallyx.presentation.view.note.setYoutubePreview
+import com.philkes.notallyx.presentation.view.note.stickyHeading
 import com.philkes.notallyx.presentation.view.note.tableOfContents
 import com.philkes.notallyx.presentation.viewmodel.preference.NotallyXPreferences.Companion.DEFAULT_TOC_DEPTH
 import com.philkes.notallyx.presentation.viewmodel.preference.markdownBlankLineScale
@@ -125,6 +130,8 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     private var chapters = emptyList<MarkdownChapter>()
     private var folded = emptySet<Int>()
     private var chapterPreview: ChapterPreview? = null
+    private var previewChapters = emptyList<ShownChapter>()
+    private var bodyChapters = emptyList<ShownChapter>()
     private var markdownPreviewScale = 1f
     private var editingMarkdown = false
     private var lastPreviewTouch: Pair<Float, Float>? = null
@@ -172,6 +179,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             saveFolds(chapters.mapTo(mutableSetOf()) { it.start })
         }
         binding.FloatingContents.setOnClickListener { showContentsMenu() }
+        setupStickyChapter()
         binding.BottomAppBarLayout.addOnLayoutChangeListener { bar, _, _, _, _, _, _, _, _ ->
             binding.FloatingContents.updateLayoutParams<ViewGroup.MarginLayoutParams> {
                 bottomMargin = bar.height + 16.dp
@@ -298,15 +306,16 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             } else binding.ScrollView.height
         // By the text height: a line holding an image is as tall as the image
         val margin = view.lineHeight * 2
+        val top = chapterInset(view.contentY(line))
         if (height > margin) {
             // An image: show it whole, centered, or from its top if it is taller than the space
             return when {
-                y >= 0 && y + height <= visible -> y
-                height < visible -> (visible - height) / 2
-                else -> 0
+                y >= top && y + height <= visible -> y
+                height < visible - top -> (top + visible - height) / 2
+                else -> top
             }
         }
-        return y.coerceIn(0, (visible - height - margin).coerceAtLeast(0))
+        return y.coerceIn(top, (visible - height - margin).coerceAtLeast(top))
     }
 
     /** Distance of [view] from the top of the scrolled content. */
@@ -321,12 +330,15 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         }
     }
 
+    /** Distance of the top of [line] from the top of the scrolled content. */
+    private fun TextView.contentY(line: Int) =
+        topInScrollContent() + totalPaddingTop + layout.getLineTop(line)
+
     /** Distance of the line of [offset] from the top of the visible area, if laid out. */
     private fun lineViewportY(view: TextView, offset: Int): Int? {
         val layout = view.layout ?: return null
         val line = layout.getLineForOffset(offset.coerceIn(0, layout.text.length))
-        return view.topInScrollContent() + view.totalPaddingTop + layout.getLineTop(line) -
-            binding.ScrollView.scrollY
+        return view.contentY(line) - binding.ScrollView.scrollY
     }
 
     /**
@@ -335,9 +347,79 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     private fun keepLineAt(view: TextView, offset: Int, viewportY: Int) {
         val layout = view.layout ?: return
         val line = layout.getLineForOffset(offset.coerceIn(0, layout.text.length))
-        val lineY = view.topInScrollContent() + view.totalPaddingTop + layout.getLineTop(line)
-        binding.ScrollView.scrollTo(0, (lineY - viewportY).coerceAtLeast(0))
+        binding.ScrollView.scrollTo(0, (view.contentY(line) - viewportY).coerceAtLeast(0))
     }
+
+    /** @param offset of the heading in the text shown */
+    private class ShownChapter(val title: String, val offset: Int)
+
+    private fun MarkdownTocEntry.shown(offset: Int) =
+        ShownChapter(
+            // The heading itself only has a number if they are turned on
+            if (tocDepth > 0) getString(R.string.table_of_contents_entry, number, heading.title)
+            else heading.title,
+            offset,
+        )
+
+    private val shownChapters: List<ShownChapter>
+        get() = if (binding.MarkdownPreview.isVisible) previewChapters else bodyChapters
+
+    /** Keeps the current chapter readable above the text, a tap scrolls back to its heading. */
+    private fun setupStickyChapter() {
+        binding.StickyChapter.setOnClickListener {
+            stickyChapterAt(binding.ScrollView.scrollY)?.let { chapter ->
+                releaseLine()
+                binding.ScrollView.smoothScrollTo(0, chapter.top)
+            }
+        }
+        binding.ScrollView.apply {
+            coveredTop = ::chapterInset
+            // A fling scrolls after onPreDraw, a changed text or layout does not scroll at all
+            setOnScrollChangeListener(
+                NestedScrollView.OnScrollChangeListener { _, _, _, _, _ -> updateStickyChapter() }
+            )
+            viewTreeObserver.addOnPreDrawListener {
+                updateStickyChapter()
+                true
+            }
+        }
+    }
+
+    private fun updateStickyChapter() {
+        val chapter = stickyChapterAt(binding.ScrollView.scrollY)
+        binding.StickyChapter.isInvisible = chapter == null
+        if (chapter == null) return
+        binding.StickyChapter.translationY = chapter.shift.toFloat()
+        val title = shownChapters[chapter.index].title
+        binding.StickyChapterTitle.apply { if (text.toString() != title) text = title }
+    }
+
+    /** The chapter to show above the text once it is scrolled to [scrollY], if any. */
+    private fun stickyChapterAt(scrollY: Int): StickyHeading? {
+        val chapters = shownChapters
+        val view =
+            if (binding.MarkdownPreview.isVisible) binding.MarkdownPreview else binding.EnterBody
+        val layout = view.layout
+        if (chapters.isEmpty() || layout == null) return null
+        val text = layout.text
+        val headings = chapters.map { chapter ->
+            val start = chapter.offset.coerceAtMost(text.length)
+            val end = TextUtils.indexOf(text, '\n', start).let { if (it < 0) text.length else it }
+            view.contentY(layout.getLineForOffset(start))..view.contentY(
+                    layout.getLineForOffset(end) + 1
+                )
+        }
+        val end = view.contentY(layout.lineCount)
+        return stickyHeading(headings, end, scrollY, binding.StickyChapter.height)
+    }
+
+    /** Space the line at [contentY] needs above it, so the current chapter does not cover it. */
+    private fun chapterInset(contentY: Int): Int =
+        if (stickyChapterAt(contentY) == null) 0 else binding.StickyChapter.height
+
+    /** Scrolls what is at [contentY] to the top, but not below the current chapter. */
+    private fun scrollToLine(contentY: Int) =
+        binding.ScrollView.scrollTo(0, contentY - chapterInset(contentY))
 
     /** Shows the line edited last at the height it had in the editor, see [previewAnchor]. */
     private fun applyPreviewAnchor(): Boolean {
@@ -374,8 +456,11 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         val preview = binding.MarkdownPreview
         val layout = preview.layout ?: return null
         if (!preview.isVisible || renderedMarkdown.isEmpty()) return null
+        val covered = if (binding.StickyChapter.isVisible) binding.StickyChapter.height else 0
         val top =
-            binding.ScrollView.scrollY - preview.topInScrollContent() - preview.totalPaddingTop
+            binding.ScrollView.scrollY + covered -
+                preview.topInScrollContent() -
+                preview.totalPaddingTop
         var line = layout.getLineForVertical(top.coerceAtLeast(0))
         if (layout.getLineTop(line) < top && line < layout.lineCount - 1) line++
         val visible = layout.getLineStart(line)
@@ -457,11 +542,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             highlightMarkdownPreview(resultPos)
             searchResultIndices.getOrNull(resultPos)?.let { (start, _) ->
                 binding.MarkdownPreview.layout?.let { layout ->
-                    binding.ScrollView.scrollTo(
-                        0,
-                        binding.MarkdownPreview.top +
-                            layout.getLineTop(layout.getLineForOffset(start)),
-                    )
+                    scrollToLine(binding.MarkdownPreview.contentY(layout.getLineForOffset(start)))
                 }
             }
             return
@@ -579,10 +660,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             val layout = body.layout ?: return@doOnPreDraw
             if (offset > layout.text.length || !body.isVisible) return@doOnPreDraw
             val line = layout.getLineForOffset(offset)
-            binding.ScrollView.scrollTo(
-                0,
-                body.top + body.totalPaddingTop + layout.getLineTop(line),
-            )
+            scrollToLine(body.contentY(line))
         }
     }
 
@@ -617,25 +695,26 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             lineViewportY(binding.EnterBody, cursor)?.takeIf {
                 binding.EnterBody.isShown && it in 0 until binding.ScrollView.height
             }
-        if (liveEditing) {
-            val source = text.toString()
-            val ranges =
+        val source = text.toString()
+        val ranges =
+            if (!isMarkdown) emptyList()
+            else
                 liveRanges?.takeIf { it.first == source }?.second
                     ?: markdownLiveRanges(source).also { liveRanges = source to it }
+        val titles = ranges.headings(source)
+        bodyChapters = titles.tableOfContents(contentsDepth).map { it.shown(it.heading.start) }
+        if (liveEditing) {
             applyMarkdownLiveStyle(
                 text,
                 ranges,
                 binding.EnterBody.selectionStart.coerceAtLeast(0),
                 binding.EnterBody.selectionEnd.coerceAtLeast(0),
                 preferences.markdownBlankLineScale,
-                ranges.headings(source).tableOfContents(tocDepth).associate {
+                titles.tableOfContents(tocDepth).associate {
                     it.heading.start to it.prefix(this).toString()
                 },
             )
-        } else {
-            liveRanges = null
-            removeMarkdownLiveStyle(text)
-        }
+        } else removeMarkdownLiveStyle(text)
         refreshInlineImages()
         if (anchorY != null && lineHold == null) {
             binding.ScrollView.doOnPreDraw { keepLineAt(binding.EnterBody, cursor, anchorY) }
@@ -693,6 +772,10 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
 
     private val tocDepth: Int
         get() = preferences.getMarkdownTocDepth(notallyModel.id)
+
+    /** The chapters to choose from or to show while scrolling, also without numbers in the text. */
+    private val contentsDepth: Int
+        get() = tocDepth.takeIf { it > 0 } ?: DEFAULT_TOC_DEPTH
 
     private fun chooseChapterOptions() {
         val options =
@@ -800,6 +883,14 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                     ::chapterArrow,
                     ::chapterToggle,
                 )
+        previewChapters =
+            headings
+                .tableOfContents(contentsDepth)
+                .filterNot { chapterPreview?.isFolded(it.heading.start) == true }
+                .map { entry ->
+                    val start = entry.heading.start
+                    entry.shown(chapterPreview?.visibleOffset(start) ?: start)
+                }
         // Reserve the normal text inset for the arrows, including on wrapped headings.
         val margin = chapterMargin
         binding.MarkdownPreview.updatePaddingRelative(start = if (foldable.isEmpty()) margin else 0)
@@ -873,7 +964,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     }
 
     private fun showContentsMenu() {
-        val entries = headings.tableOfContents(tocDepth.takeIf { it > 0 } ?: DEFAULT_TOC_DEPTH)
+        val entries = headings.tableOfContents(contentsDepth)
         val labels = entries.map { (heading, number, indent) ->
             "\u2003".repeat(indent) +
                 getString(R.string.table_of_contents_entry, number, heading.title)

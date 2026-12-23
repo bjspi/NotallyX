@@ -39,11 +39,30 @@ class MarkdownTocAndLinksTest {
             assertEquals(offset, preview.originalOffset(visible))
         }
         assertEquals(
+            listOf(false, true, false),
+            listOf(trip, train, text.indexOf("Hotel")).map(preview::isFolded),
+        )
+        assertEquals(
             "https://a.com",
             preview.text.getSpans(0, preview.text.length, URLSpan::class.java).single().url,
         )
         assertEquals(emptySet<Int>(), chapters.revealedAt(train, folded, includeHeading = true))
         assertEquals(setOf(train), chapters.revealedAt(train, folded, includeHeading = false))
+    }
+
+    @Test
+    fun stickyHeadingIsPushedOutByTheNextOne() {
+        // The first heading is taller than the view showing it, the second one lower
+        val headings = listOf(100..160, 500..520)
+        fun at(scrollY: Int) = stickyHeading(headings, end = 900, scrollY, height = 40)
+        assertEquals(null, at(120))
+        assertEquals(StickyHeading(0, 100, 0), at(121))
+        assertEquals(StickyHeading(0, 100, 0), at(460))
+        assertEquals(StickyHeading(0, 100, -30), at(490))
+        assertEquals(null, at(500))
+        assertEquals(StickyHeading(1, 500, 0), at(501))
+        assertEquals(StickyHeading(1, 500, -10), at(870))
+        assertEquals(null, at(900))
     }
 
     @Test

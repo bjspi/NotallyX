@@ -123,6 +123,7 @@ class MarkdownLiveStyleTest {
         val entries = ranges.headings(source).tableOfContents(2)
         val rendered = (renderMarkdown(source).markdownHeadings()).tableOfContents(2)
         assertEquals(rendered.map { it.number }, entries.map { it.number })
+        assertEquals(listOf("Eins", "Zwei", "Drei"), entries.map { it.heading.title })
 
         val text = SpannableStringBuilder(source)
         val numbers = entries.associate { it.heading.start to "${it.number}) " }

@@ -76,237 +76,269 @@
 
         </com.google.android.material.appbar.MaterialToolbar>
 
-        <com.philkes.notallyx.presentation.view.misc.NoteScrollView
-            android:id="@+id/ScrollView"
+        <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:fillViewport="true"
-            android:visibility="gone"
-            android:clipToPadding="false"
-            tools:visibility="visible"
-            >
+            android:layout_height="match_parent">
 
-            <LinearLayout
-                android:id="@+id/ContentLayout"
+            <com.philkes.notallyx.presentation.view.misc.NoteScrollView
+                android:id="@+id/ScrollView"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:focusable="false"
-                android:focusableInTouchMode="false"
-                android:orientation="vertical"
-                android:paddingBottom="?attr/actionBarSize"
+                android:layout_height="match_parent"
+                android:fillViewport="true"
+                android:visibility="gone"
+                android:clipToPadding="false"
+                tools:visibility="visible"
                 >
 
-                <androidx.constraintlayout.widget.ConstraintLayout
-                    android:id="@+id/ImageLayout"
+                <LinearLayout
+                    android:id="@+id/ContentLayout"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    app:layout_constraintTop_toTopOf="parent">
+                    android:focusable="false"
+                    android:focusableInTouchMode="false"
+                    android:orientation="vertical"
+                    android:paddingBottom="?attr/actionBarSize"
+                    >
 
-                    <com.philkes.notallyx.presentation.view.misc.AspectRatioRecyclerView
-                        android:id="@+id/ImagePreview"
+                    <androidx.constraintlayout.widget.ConstraintLayout
+                        android:id="@+id/ImageLayout"
                         android:layout_width="match_parent"
-                        android:layout_height="0dp"
-                        app:layout_constraintTop_toTopOf="parent"
+                        android:layout_height="wrap_content"
+                        app:layout_constraintTop_toTopOf="parent">
+
+                        <com.philkes.notallyx.presentation.view.misc.AspectRatioRecyclerView
+                            android:id="@+id/ImagePreview"
+                            android:layout_width="match_parent"
+                            android:layout_height="0dp"
+                            app:layout_constraintTop_toTopOf="parent"
+                            />
+
+                        <com.google.android.material.chip.Chip
+                            android:id="@+id/ImagePreviewPosition"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:clickable="false"
+                            android:stateListAnimator="@null"
+                            android:textAppearance="?attr/textAppearanceBodySmall"
+                            android:visibility="visible"
+                            app:chipIcon="@drawable/add_images"
+                            app:chipStartPadding="8dp"
+                            app:layout_constraintEnd_toEndOf="@id/ImagePreview"
+                            app:layout_constraintTop_toTopOf="@id/ImagePreview"
+                            app:textStartPadding="2dp"
+                            android:layout_marginEnd="8dp"
+                            android:layout_marginTop="8dp"
+                            />
+                    </androidx.constraintlayout.widget.ConstraintLayout>
+
+                    <com.philkes.notallyx.presentation.view.misc.StylableEditTextWithHistory
+                        android:id="@+id/EnterTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@null"
+                        android:hint="@string/title"
+                        android:imeOptions="actionNext"
+                        android:inputType="textMultiLine|textCapSentences"
+                        android:paddingStart="18dp"
+                        android:paddingTop="16dp"
+                        android:paddingEnd="18dp"
+                        android:paddingBottom="8dp"
+                        android:textAppearance="?attr/textAppearanceHeadline6" />
+
+                    <androidx.constraintlayout.widget.ConstraintLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:paddingStart="18dp"
+                        android:paddingEnd="18dp"
+                        android:paddingVertical="2dp">
+
+                        <androidx.constraintlayout.helper.widget.Flow
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            app:constraint_referenced_ids="Date,EditNoteReminderChip"
+                            app:flow_wrapMode="chain"
+                            app:flow_horizontalStyle="spread_inside"
+                            app:flow_horizontalBias="0"
+                            app:flow_horizontalGap="12dp"
+                            app:flow_verticalGap="4dp"
+                            app:layout_constraintTop_toTopOf="parent"
+                            app:layout_constraintBottom_toBottomOf="parent"
+                            app:layout_constraintStart_toStartOf="parent"
+                            app:layout_constraintEnd_toEndOf="parent" />
+
+                        <TextView
+                            android:id="@+id/Date"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/date"
+                            android:textAppearance="?attr/textAppearanceBodyMedium"
+                            android:textColor="?android:textColorHint"
+                            android:alpha="@fraction/alpha_secondary"
+                            android:maxLines="1"
+                            tools:ignore="MissingConstraints" />
+
+                        <com.google.android.material.chip.Chip
+                            style="@style/ReminderChip"
+                            android:id="@+id/EditNoteReminderChip"
+                            tools:visibility="visible"
+                            tools:text="00/00/0000 00:00"
+                            tools:closeIconVisible="true"
+                            android:layout_marginVertical="4dp"
+                            tools:ignore="MissingConstraints" />
+
+                    </androidx.constraintlayout.widget.ConstraintLayout>
+
+                    <androidx.recyclerview.widget.RecyclerView
+                        android:id="@+id/FilesPreview"
+                        android:paddingBottom="8dp"
+                        android:layout_marginStart="14dp"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
                         />
 
-                    <com.google.android.material.chip.Chip
-                        android:id="@+id/ImagePreviewPosition"
-                        android:layout_width="wrap_content"
+                    <com.google.android.material.chip.ChipGroup
+                        android:id="@+id/LabelGroup"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:clickable="false"
-                        android:stateListAnimator="@null"
-                        android:textAppearance="?attr/textAppearanceBodySmall"
-                        android:visibility="visible"
-                        app:chipIcon="@drawable/add_images"
-                        app:chipStartPadding="8dp"
-                        app:layout_constraintEnd_toEndOf="@id/ImagePreview"
-                        app:layout_constraintTop_toTopOf="@id/ImagePreview"
-                        app:textStartPadding="2dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_marginTop="8dp"
-                        />
-                </androidx.constraintlayout.widget.ConstraintLayout>
+                        android:paddingStart="18dp"
+                        android:paddingTop="8dp"
+                        android:paddingEnd="18dp"
+                        android:paddingBottom="8dp"
+                        android:alpha="@fraction/alpha_secondary" />
 
-                <com.philkes.notallyx.presentation.view.misc.StylableEditTextWithHistory
-                    android:id="@+id/EnterTitle"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:background="@null"
-                    android:hint="@string/title"
-                    android:imeOptions="actionNext"
-                    android:inputType="textMultiLine|textCapSentences"
-                    android:paddingStart="18dp"
-                    android:paddingTop="16dp"
-                    android:paddingEnd="18dp"
-                    android:paddingBottom="8dp"
-                    android:textAppearance="?attr/textAppearanceHeadline6" />
-
-                <androidx.constraintlayout.widget.ConstraintLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:paddingStart="18dp"
-                    android:paddingEnd="18dp"
-                    android:paddingVertical="2dp">
-
-                    <androidx.constraintlayout.helper.widget.Flow
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        app:constraint_referenced_ids="Date,EditNoteReminderChip"
-                        app:flow_wrapMode="chain"
-                        app:flow_horizontalStyle="spread_inside"
-                        app:flow_horizontalBias="0"
-                        app:flow_horizontalGap="12dp"
-                        app:flow_verticalGap="4dp"
-                        app:layout_constraintTop_toTopOf="parent"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintStart_toStartOf="parent"
-                        app:layout_constraintEnd_toEndOf="parent" />
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:background="?android:attr/listDivider" />
 
                     <TextView
-                        android:id="@+id/Date"
-                        android:layout_width="wrap_content"
+                        android:id="@+id/TableOfContents"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="@string/date"
+                        android:paddingStart="18dp"
+                        android:paddingTop="16dp"
+                        android:paddingEnd="18dp"
+                        android:lineSpacingMultiplier="1.3"
                         android:textAppearance="?attr/textAppearanceBodyMedium"
+                        android:visibility="gone" />
+
+
+                    <com.philkes.notallyx.presentation.view.misc.StylableEditTextWithHistory
+                        android:id="@+id/EnterBody"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@null"
+                        android:minHeight="48dp"
+                        android:hint="@string/note"
+                        android:inputType="textMultiLine|textCapSentences"
+                        android:paddingStart="18dp"
+                        android:paddingTop="16dp"
+                        android:paddingEnd="18dp"
+                        android:textAppearance="?attr/textAppearanceBodyLarge" />
+
+                    <TextView
+                        android:id="@+id/MarkdownPreview"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:hint="@string/note"
+                        android:minHeight="48dp"
+                        android:paddingStart="18dp"
+                        android:paddingTop="16dp"
+                        android:paddingEnd="18dp"
+                        android:textAppearance="?attr/textAppearanceBodyLarge"
+                        android:textIsSelectable="true"
+                        android:visibility="gone" />
+
+                    <androidx.recyclerview.widget.RecyclerView
+                        android:id="@+id/MainListView"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:clipToPadding="false"
+                        android:overScrollMode="never"
+                        android:paddingTop="4dp"
+                        android:paddingStart="8dp"
+                        android:paddingEnd="4dp"
+                        app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
+
+                    <TextView
+                        android:id="@+id/AddItem"
+                        style="@style/TextView.Clickable"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:drawablePadding="12dp"
+                        android:gravity="center_vertical"
+                        android:paddingStart="20dp"
+                        android:paddingTop="12dp"
+                        android:paddingEnd="20dp"
+                        android:paddingBottom="12dp"
+                        android:text="@string/add_item"
+                        android:textAppearance="?attr/textAppearanceSubtitle2"
                         android:textColor="?android:textColorHint"
-                        android:alpha="@fraction/alpha_secondary"
-                        android:maxLines="1"
-                        tools:ignore="MissingConstraints" />
+                        android:textIsSelectable="false"
+                        app:drawableStartCompat="@drawable/add" />
 
-                    <com.google.android.material.chip.Chip
-                        style="@style/ReminderChip"
-                        android:id="@+id/EditNoteReminderChip"
-                        tools:visibility="visible"
-                        tools:text="00/00/0000 00:00"
-                        tools:closeIconVisible="true"
-                        android:layout_marginVertical="4dp"
-                        tools:ignore="MissingConstraints" />
+                    <androidx.recyclerview.widget.RecyclerView
+                        android:id="@+id/CheckedListView"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:visibility="gone"
+                        android:clipToPadding="false"
+                        android:overScrollMode="never"
+                        android:paddingTop="4dp"
+                        android:paddingStart="8dp"
+                        android:paddingEnd="4dp"
+                        app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
 
-                </androidx.constraintlayout.widget.ConstraintLayout>
+                    <TextView
+                        android:id="@+id/AudioHeader"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:paddingStart="18dp"
+                        android:paddingTop="16dp"
+                        android:paddingEnd="18dp"
+                        android:paddingBottom="12dp"
+                        android:text="@string/audio_recordings"
+                        android:textAppearance="?attr/textAppearanceSubtitle2" />
 
-                <androidx.recyclerview.widget.RecyclerView
-                    android:id="@+id/FilesPreview"
-                    android:paddingBottom="8dp"
-                    android:layout_marginStart="14dp"
+                    <androidx.recyclerview.widget.RecyclerView
+                        android:id="@+id/AudioRecyclerView"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:overScrollMode="never"
+                        app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
+
+
+                </LinearLayout>
+
+            </com.philkes.notallyx.presentation.view.misc.NoteScrollView>
+
+            <!-- The current Markdown chapter, laid over the text while scrolling through it -->
+            <LinearLayout
+                android:id="@+id/StickyChapter"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:foreground="?attr/selectableItemBackground"
+                android:orientation="vertical"
+                android:visibility="invisible">
+
+                <TextView
+                    android:id="@+id/StickyChapterTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    />
-
-                <com.google.android.material.chip.ChipGroup
-                    android:id="@+id/LabelGroup"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:gravity="center_vertical"
+                    android:maxLines="1"
+                    android:minHeight="40dp"
                     android:paddingStart="18dp"
-                    android:paddingTop="8dp"
                     android:paddingEnd="18dp"
-                    android:paddingBottom="8dp"
-                    android:alpha="@fraction/alpha_secondary" />
+                    android:textAppearance="?attr/textAppearanceTitleSmall" />
 
                 <View
                     android:layout_width="match_parent"
                     android:layout_height="1dp"
                     android:background="?android:attr/listDivider" />
-
-                <TextView
-                    android:id="@+id/TableOfContents"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:paddingStart="18dp"
-                    android:paddingTop="16dp"
-                    android:paddingEnd="18dp"
-                    android:lineSpacingMultiplier="1.3"
-                    android:textAppearance="?attr/textAppearanceBodyMedium"
-                    android:visibility="gone" />
-
-
-                <com.philkes.notallyx.presentation.view.misc.StylableEditTextWithHistory
-                    android:id="@+id/EnterBody"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:background="@null"
-                    android:minHeight="48dp"
-                    android:hint="@string/note"
-                    android:inputType="textMultiLine|textCapSentences"
-                    android:paddingStart="18dp"
-                    android:paddingTop="16dp"
-                    android:paddingEnd="18dp"
-                    android:textAppearance="?attr/textAppearanceBodyLarge" />
-
-                <TextView
-                    android:id="@+id/MarkdownPreview"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:hint="@string/note"
-                    android:minHeight="48dp"
-                    android:paddingStart="18dp"
-                    android:paddingTop="16dp"
-                    android:paddingEnd="18dp"
-                    android:textAppearance="?attr/textAppearanceBodyLarge"
-                    android:textIsSelectable="true"
-                    android:visibility="gone" />
-
-                <androidx.recyclerview.widget.RecyclerView
-                    android:id="@+id/MainListView"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:clipToPadding="false"
-                    android:overScrollMode="never"
-                    android:paddingTop="4dp"
-                    android:paddingStart="8dp"
-                    android:paddingEnd="4dp"
-                    app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
-
-                <TextView
-                    android:id="@+id/AddItem"
-                    style="@style/TextView.Clickable"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:drawablePadding="12dp"
-                    android:gravity="center_vertical"
-                    android:paddingStart="20dp"
-                    android:paddingTop="12dp"
-                    android:paddingEnd="20dp"
-                    android:paddingBottom="12dp"
-                    android:text="@string/add_item"
-                    android:textAppearance="?attr/textAppearanceSubtitle2"
-                    android:textColor="?android:textColorHint"
-                    android:textIsSelectable="false"
-                    app:drawableStartCompat="@drawable/add" />
-
-                <androidx.recyclerview.widget.RecyclerView
-                    android:id="@+id/CheckedListView"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:visibility="gone"
-                    android:clipToPadding="false"
-                    android:overScrollMode="never"
-                    android:paddingTop="4dp"
-                    android:paddingStart="8dp"
-                    android:paddingEnd="4dp"
-                    app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
-
-                <TextView
-                    android:id="@+id/AudioHeader"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:paddingStart="18dp"
-                    android:paddingTop="16dp"
-                    android:paddingEnd="18dp"
-                    android:paddingBottom="12dp"
-                    android:text="@string/audio_recordings"
-                    android:textAppearance="?attr/textAppearanceSubtitle2" />
-
-                <androidx.recyclerview.widget.RecyclerView
-                    android:id="@+id/AudioRecyclerView"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:overScrollMode="never"
-                    app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
-
-
             </LinearLayout>
-
-        </com.philkes.notallyx.presentation.view.misc.NoteScrollView>
+        </FrameLayout>
 
     </LinearLayout>
 

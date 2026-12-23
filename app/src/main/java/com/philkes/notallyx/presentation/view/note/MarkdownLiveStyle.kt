@@ -478,11 +478,18 @@ fun applyMarkdownLiveStyle(
 }
 
 /** The headings of [source] by their position, as [markdownHeadings] has them of the rendering. */
-fun List<LiveRange>.headings(source: String): List<MarkdownHeading> = filter {
-    it.kind == LiveKind.HEADING
+fun List<LiveRange>.headings(source: String): List<MarkdownHeading> {
+    val syntax = filter { it.kind == LiveKind.HIDE }.sortedByDescending { it.start }
+    return filter { it.kind == LiveKind.HEADING }
+        .map { heading ->
+            val title = StringBuilder(source.substring(heading.start, heading.end))
+            syntax
+                .filter { it.start >= heading.start && it.end <= heading.end }
+                .forEach { title.delete(it.start - heading.start, it.end - heading.start) }
+            MarkdownHeading(heading.level, title.trim().toString(), heading.start)
+        }
+        .filter { it.title.isNotEmpty() }
 }
-    .map { MarkdownHeading(it.level, source.substring(it.start, it.end).trim(), it.start) }
-    .filter { it.title.isNotEmpty() }
 
 /** Removes the live preview, for showing the plain Markdown source. */
 fun removeMarkdownLiveStyle(text: Editable) {
