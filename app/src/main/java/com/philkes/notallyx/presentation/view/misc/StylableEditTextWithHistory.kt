@@ -3,6 +3,7 @@ package com.philkes.notallyx.presentation.view.misc
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Typeface
+import android.os.Build
 import android.text.Editable
 import android.text.Spanned
 import android.text.style.CharacterStyle
@@ -43,6 +44,16 @@ class StylableEditTextWithHistory(context: Context, attrs: AttributeSet) :
     var isActionModeOn = false
     private var changeHistory: ChangeHistory? = null
     private var updateModel: ((text: Editable) -> Unit)? = null
+
+    init {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            textCursorDrawable?.let { cursor ->
+                setTextCursorDrawable(
+                    FullHeightCursorDrawable(cursor) { paint.getFontMetricsInt(null) }
+                )
+            }
+        }
+    }
 
     /**
      * If this is called every future text or span change is pushed to [changeHistory].
