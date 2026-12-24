@@ -2,10 +2,13 @@ package com.philkes.notallyx.presentation.activity.note
 
 import android.app.Application
 import android.content.Intent
+import android.graphics.Canvas
 import android.graphics.Rect
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.TextView
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.get
 import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -31,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
 import org.junit.Test
@@ -246,6 +250,41 @@ class EditActivitiesTest {
             waitFor(scenario) { it.binding.MarkdownPreview.text.isNotEmpty() }
             ShadowLooper.idleMainLooper()
             scenario.onActivity { assertEquals(0, it.binding.ScrollView.scrollY) }
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `the paragraph tapped in a widget is colored for a moment`() {
+        val long = "Long " + "word ".repeat(60)
+        val body = "First\n$long\nLast"
+        for (format in NoteFormat.entries) {
+            val id = insert(createBaseNote(body = body).copy(format = format))
+            val tap = WidgetProvider.getWidgetOpenNoteIntent(Type.NOTE, id, body.indexOf(long))
+            WidgetProvider().onReceive(context, tap)
+            val intent = shadowOf(context as Application).nextStartedActivity
+            ActivityScenario.launch<EditNoteActivity>(intent).use { scenario ->
+                waitFor(scenario) { it.binding.ContentLayout.background != null }
+                scenario.onActivity { activity ->
+                    val content = activity.binding.ContentLayout
+                    val view =
+                        activity.binding.run {
+                            if (format == NoteFormat.MARKDOWN) MarkdownPreview else EnterBody
+                        }
+                    val bitmap = createBitmap(content.width, content.height)
+                    content.background.draw(Canvas(bitmap))
+                    val colored =
+                        (0 until view.lineCount).map { line ->
+                            val y =
+                                (view.layout.getLineTop(line) + view.layout.getLineBottom(line)) / 2
+                            bitmap[content.width / 2, view.top + view.totalPaddingTop + y] != 0
+                        }
+                    assertTrue(view.lineCount > 4)
+                    assertEquals(List(view.lineCount) { it in 1..view.lineCount - 2 }, colored)
+                }
+                ShadowLooper.idleMainLooper(3, TimeUnit.SECONDS)
+                scenario.onActivity { assertNull(it.binding.ContentLayout.background) }
+            }
         }
     }
 

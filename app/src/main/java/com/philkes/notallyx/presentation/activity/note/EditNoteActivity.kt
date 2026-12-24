@@ -1,5 +1,6 @@
 package com.philkes.notallyx.presentation.activity.note
 
+import android.animation.ValueAnimator
 import android.content.Intent
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -31,6 +32,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.widget.TooltipCompat
 import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.core.animation.doOnEnd
 import androidx.core.view.doOnLayout
 import androidx.core.view.doOnPreDraw
 import androidx.core.view.isInvisible
@@ -57,6 +59,7 @@ import com.philkes.notallyx.databinding.DialogMarkdownNavigationBinding
 import com.philkes.notallyx.databinding.RecyclerToggleBinding
 import com.philkes.notallyx.presentation.addIconButton
 import com.philkes.notallyx.presentation.dp
+import com.philkes.notallyx.presentation.getColorFromAttr
 import com.philkes.notallyx.presentation.hideKeyboard
 import com.philkes.notallyx.presentation.repeatOnLifecycleScope
 import com.philkes.notallyx.presentation.setCancelButton
@@ -79,6 +82,7 @@ import com.philkes.notallyx.presentation.view.note.MarkdownChapter
 import com.philkes.notallyx.presentation.view.note.MarkdownHeading
 import com.philkes.notallyx.presentation.view.note.MarkdownTocEntry
 import com.philkes.notallyx.presentation.view.note.NoteLinesDrawable
+import com.philkes.notallyx.presentation.view.note.ParagraphHighlight
 import com.philkes.notallyx.presentation.view.note.StickyHeading
 import com.philkes.notallyx.presentation.view.note.TextFormattingAdapter
 import com.philkes.notallyx.presentation.view.note.action.Action
@@ -682,7 +686,28 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             val rowHeight = body.contentY(layout.getLineForOffset(rowEnd)) - rowY
             val uncut = visibleLineY(body, rowEnd, y + rowHeight) - rowHeight
             keepLineAt(body, offset, visibleLineY(body, offset, uncut))
+            flashParagraph(body, offset)
         }
+    }
+
+    /** Colors the paragraph at [offset] of [view] for a moment, so it is found at a glance. */
+    private fun flashParagraph(view: TextView, offset: Int) {
+        val content = binding.ContentLayout
+        val color = getColorFromAttr(androidx.appcompat.R.attr.colorPrimary)
+        val highlight = ParagraphHighlight(view, offset, color.withAlpha(0.25f))
+        content.background = highlight
+        // Not a start delay, which is skipped where animations are turned off
+        content.postDelayed(
+            {
+                ValueAnimator.ofInt(255, 0).apply {
+                    duration = FLASH_FADE_MS
+                    addUpdateListener { highlight.alpha = it.animatedValue as Int }
+                    doOnEnd { content.background = null }
+                    start()
+                }
+            },
+            FLASH_MS,
+        )
     }
 
     /**
@@ -1953,6 +1978,8 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         private const val WIDGET_PADDING_DP = 16
         private const val WIDGET_LINE_SPACING = 1.1f
         private const val KEYBOARD_SETTLE_MS = 1500L
+        private const val FLASH_MS = 2000L
+        private const val FLASH_FADE_MS = 700L
         private const val EXTRA_SELECTION_END = "notallyx.intent.extra.EXTRA_SELECTION_END"
     }
 }
