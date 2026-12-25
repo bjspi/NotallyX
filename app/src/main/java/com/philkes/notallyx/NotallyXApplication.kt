@@ -35,6 +35,12 @@ import com.philkes.notallyx.utils.backup.autoBackupOnSaveFileExists
 import com.philkes.notallyx.utils.backup.cancelAutoBackup
 import com.philkes.notallyx.utils.backup.containsNonCancelled
 import com.philkes.notallyx.utils.backup.createBackup
+import com.philkes.notallyx.utils.backup.drive.DriveSchedule
+import com.philkes.notallyx.utils.backup.drive.DriveScheduleSettings
+import com.philkes.notallyx.utils.backup.drive.applyDriveSchedule
+import com.philkes.notallyx.utils.backup.drive.backUpToDriveAfterChange
+import com.philkes.notallyx.utils.backup.drive.backUpToDriveNow
+import com.philkes.notallyx.utils.backup.isBackupPasswordSet
 import com.philkes.notallyx.utils.backup.isEqualTo
 import com.philkes.notallyx.utils.backup.modifiedNoteBackupExists
 import com.philkes.notallyx.utils.backup.scheduleAutoBackup
@@ -44,10 +50,20 @@ import com.philkes.notallyx.utils.security.UnlockReceiver
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.android.ext.koin.androidContext
@@ -131,6 +147,10 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
                 checkUpdatePeriodicBackup(backupFolder, backupFolder, value.periodInDays.toLong())
             }
         }
+
+        applicationScope.launch { scheduleDriveBackups() }
+        applicationScope.launch { backUpNoteChangesToDrive() }
+        applicationScope.launch { backUpPasswordChangesToDrive() }
 
         applicationScope.launch {
             preferences.autoRemoveDeletedNotesAfterDays.flow.collect { value ->
@@ -277,6 +297,58 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
         }
     }
 
+    private suspend fun scheduleDriveBackups() {
+        combine(
+                preferences.driveAccount.flow,
+                preferences.driveSchedule.flow,
+                preferences.drivePeriodInDays.flow,
+                preferences.driveWifiOnly.flow,
+            ) { account, schedule, periodInDays, wifiOnly ->
+                DriveScheduleSettings(account.isNotEmpty(), schedule, periodInDays, wifiOnly)
+            }
+            .dropWhile { !it.isConnected }
+            .distinctUntilChanged()
+            .collect { getWorkManagerSafe()?.applyDriveSchedule(it) }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun backUpNoteChangesToDrive() {
+        combine(preferences.driveAccount.flow, preferences.driveSchedule.flow) { account, schedule
+                ->
+                account.isNotEmpty() && schedule == DriveSchedule.AFTER_CHANGES
+            }
+            .distinctUntilChanged()
+            .flatMapLatest { isEnabled -> if (isEnabled) noteChanges() else emptyFlow() }
+            .conflate()
+            .catch { log(TAG, "Could not observe note changes for Google Drive", it) }
+            .collect {
+                getWorkManagerSafe()?.backUpToDriveAfterChange(preferences.driveWifiOnly.value)
+                // Auto save writes every few seconds, conflate() keeps the last change.
+                delay(DRIVE_CHANGES_INTERVAL_MILLIS)
+            }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun noteChanges(): Flow<Set<String>> =
+        NotallyDatabase.getDatabase(this).flatMapLatest { database ->
+            database?.invalidationTracker?.createFlow("BaseNote", "Label", emitInitialState = false)
+                ?: emptyFlow()
+        }
+
+    private suspend fun backUpPasswordChangesToDrive() {
+        preferences.backupPassword.flow.withPrevious().collect { (previousPassword, password) ->
+            if (previousPassword == null || previousPassword == password) return@collect
+            // Clearing the password later on needs a new decision.
+            if (isBackupPasswordSet(password)) preferences.driveWithoutPassword.save(false)
+            if (preferences.driveAccount.value.isEmpty()) return@collect
+            preferences.driveFingerprint.save("")
+            if (preferences.driveSchedule.value != DriveSchedule.MANUAL) {
+                getWorkManagerSafe()
+                    ?.backUpToDriveNow(preferences.driveWifiOnly.value, manual = false)
+            }
+        }
+    }
+
     private fun checkUpdateAutoRemoveOldDeletedNotes(days: Int) {
         val workManager = getWorkManagerSafe() ?: return
         if (days > 0) {
@@ -318,6 +390,7 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
     companion object {
         const val TAG = "NotallyXApplication"
         const val AUTO_REMOVE_DELETED_NOTES = "com.philkes.notallyx.AutoRemoveDeletedNotes"
+        private const val DRIVE_CHANGES_INTERVAL_MILLIS = 5_000L
 
         fun isTestRunner(): Boolean {
             return Build.FINGERPRINT.equals("robolectric", ignoreCase = true)

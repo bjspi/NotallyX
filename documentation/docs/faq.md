@@ -49,7 +49,7 @@ If you uninstall NotallyX, your notes will be deleted unless you've created a ba
 
 Yes, you can use the backup and restore feature to transfer your notes to a new device:
 1. Create a backup on your old device
-2. Transfer the backup file to your new device
+2. Transfer the backup file to your new device, or use a [backup to Google Drive](features/backups.mdx#google-drive)
 3. Install NotallyX on your new device
 4. Use the import backup and settings feature to import your notes
 

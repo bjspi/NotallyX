@@ -180,7 +180,12 @@ class SettingsViewModel(
         }
     }
 
-    fun importZipBackup(uri: Uri, password: String, checkDuplicates: Boolean) {
+    fun importZipBackup(
+        uri: Uri,
+        password: String,
+        checkDuplicates: Boolean,
+        onImported: () -> Unit = {},
+    ) {
         val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
             app.log(TAG, throwable = throwable)
             app.showToast("${app.getString(R.string.invalid_backup)}: ${throwable.message}")
@@ -188,7 +193,9 @@ class SettingsViewModel(
 
         val backupDir = app.getBackupDir()
         viewModelScope.launch(exceptionHandler) {
-            app.importZip(uri, backupDir, password, checkDuplicates, importProgress)
+            if (app.importZip(uri, backupDir, password, checkDuplicates, importProgress)) {
+                onImported()
+            }
         }
     }
 

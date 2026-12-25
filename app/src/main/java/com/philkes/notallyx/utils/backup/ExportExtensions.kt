@@ -105,7 +105,7 @@ import net.lingala.zip4j.model.enums.CompressionLevel
 import net.lingala.zip4j.model.enums.EncryptionMethod
 
 private const val TAG = "ExportExtensions"
-private const val NOTIFICATION_CHANNEL_ID = "AutoBackups"
+internal const val NOTIFICATION_CHANNEL_ID = "AutoBackups"
 private const val NOTIFICATION_ID = 123412
 private const val OUTPUT_DATA_BACKUP_URI = "backupUri"
 
@@ -325,7 +325,7 @@ suspend fun ContextWrapper.autoBackupOnSave(
     }
 }
 
-private fun isBackupPasswordSet(password: String?): Boolean =
+internal fun isBackupPasswordSet(password: String?): Boolean =
     !password.isNullOrBlank() && password != PASSWORD_EMPTY
 
 private fun ContextWrapper.toBackupFiles(note: BaseNote, databaseFile: File): List<BackupFile> =

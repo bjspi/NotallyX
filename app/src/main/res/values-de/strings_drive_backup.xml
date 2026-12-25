@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drive_account">Google-Konto</string>
+    <string name="drive_connecting">Verbinde mit Google Drive</string>
+    <string name="drive_connected">Verbunden. Das erste Backup startet sofort.</string>
+    <string name="drive_back_up_now">Jetzt Backup</string>
+    <string name="drive_backup_requested">Backup in Google Drive angestoßen. Den Stand siehst du in den Einstellungen.</string>
+    <string name="drive_set_up_first">Richte zuerst Google Drive ein</string>
+    <string name="drive_restore">Aus Google Drive wiederherstellen</string>
+    <string name="drive_sign_in_again">Neu anmelden</string>
+    <string name="drive_disconnect">Verbindung trennen</string>
+    <string name="drive_disconnect_message">NotallyX sichert dann nicht mehr in dieses Konto. Die Backups in deinem Google Drive bleiben erhalten. Den Zugriff der App kannst du zusätzlich in deinem Google-Konto unter „Drittanbieter-Apps und -Dienste“ entfernen.</string>
+
+    <string name="drive_status_running">Backup läuft…</string>
+    <string name="drive_status_waiting_network">Wartet auf eine Internetverbindung</string>
+    <string name="drive_status_waiting_wifi">Wartet auf WLAN</string>
+    <string name="drive_status_retrying">Google Drive war nicht erreichbar, neuer Versuch folgt</string>
+    <string name="drive_status_no_backup">Noch kein Backup</string>
+    <string name="drive_status_last_backup">Letztes Backup: %1$s</string>
+
+    <string name="drive_encryption">Verschlüsselung</string>
+    <string name="drive_encryption_on">Mit deinem Backup-Passwort</string>
+    <string name="drive_encryption_off">Aus, tippe um ein Passwort festzulegen</string>
+    <string name="drive_encryption_undecided">Tippe um ein Passwort festzulegen. Bis dahin wird nichts gesichert.</string>
+    <string name="drive_password_title">Backups verschlüsseln</string>
+    <string name="drive_password_message">Deine Notizen werden verschlüsselt, bevor sie das Handy verlassen. Zum Wiederherstellen auf einem anderen Handy brauchst du dieses Passwort, es lässt sich nicht zurücksetzen. Es gilt auch für die lokalen Backups der App.</string>
+    <string name="drive_password">Passwort</string>
+    <string name="drive_password_repeat">Passwort wiederholen</string>
+    <string name="drive_password_mismatch">Die Passwörter stimmen nicht überein</string>
+    <string name="drive_password_skip">Ohne Passwort sichern (nicht empfohlen)</string>
+    <string name="drive_password_skip_warning">Jeder mit Zugriff auf dein Google-Konto kann deine Notizen lesen.</string>
+
+    <string name="drive_schedule">Wann sichern</string>
+    <string name="drive_schedule_after_changes">Nach Änderungen (5 Minuten nach der letzten)</string>
+    <string name="drive_schedule_periodic">Regelmäßig</string>
+    <string name="drive_schedule_manual">Nur von Hand</string>
+    <string name="drive_period_days">Tage zwischen den Backups</string>
+    <string name="drive_wifi_only">Nur im WLAN</string>
+    <string name="drive_wifi_only_description">Jedes Backup enthält alle Notizen und Anhänge. Ist diese Option aus, werden auch mobile Daten benutzt. Getaktetes WLAN, zum Beispiel der Hotspot eines Handys, zählt wie mobile Daten.</string>
+
+    <string name="drive_loading_backups">Suche nach Backups</string>
+    <string name="drive_downloading">Backup wird heruntergeladen</string>
+    <string name="drive_choose_backup">Backup auswählen</string>
+    <string name="drive_no_backups">In diesem Google Drive gibt es noch keine Backups</string>
+    <plurals name="drive_backup_notes">
+        <item quantity="one">%1$d Notiz</item>
+        <item quantity="other">%1$d Notizen</item>
+    </plurals>
+
+    <string name="drive_backup_failed">Backup in Google Drive fehlgeschlagen</string>
+    <string name="drive_problem_unreachable">Google Drive war nicht erreichbar.</string>
+    <string name="drive_problem_export">Das Backup konnte nicht erstellt werden. Ist auf dem Handy genug Speicher frei?</string>
+    <string name="drive_problem_sign_in">NotallyX hat keinen Zugriff mehr auf dein Google Drive. Bitte melde dich neu an.</string>
+    <string name="drive_problem_storage_full">Dein Google Drive ist voll.</string>
+    <string name="drive_problem_password_missing">Es gibt kein Backup-Passwort. Lege eins fest oder erlaube Backups ohne Passwort.</string>
+    <string name="drive_problem_play_services">Dafür werden die Google-Play-Dienste gebraucht. Sie fehlen auf diesem Gerät oder sind veraltet.</string>
+    <string name="drive_problem_app_not_registered">Google kennt diese Version der App nicht. Selbst gebaute Versionen brauchen ein eigenes Google-Cloud-Projekt, siehe README.</string>
+    <string name="drive_problem_refused">Google Drive hat die Anfrage abgelehnt. Details stehen in den Logs der App.</string>
+</resources>

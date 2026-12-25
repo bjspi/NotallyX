@@ -52,6 +52,7 @@ import com.philkes.notallyx.presentation.showAndFocus
 import com.philkes.notallyx.presentation.showDialog
 import com.philkes.notallyx.presentation.showToast
 import com.philkes.notallyx.presentation.view.misc.TextWithIconAdapter
+import com.philkes.notallyx.presentation.viewmodel.main.fragment.DriveBackupViewModel
 import com.philkes.notallyx.presentation.viewmodel.main.fragment.SettingsViewModel
 import com.philkes.notallyx.presentation.viewmodel.preference.BiometricLock
 import com.philkes.notallyx.presentation.viewmodel.preference.Constants.PASSWORD_EMPTY
@@ -89,6 +90,7 @@ import org.koin.androidx.viewmodel.ext.android.viewModel
 class SettingsFragment : Fragment() {
 
     private val model: SettingsViewModel by viewModel()
+    private val driveModel: DriveBackupViewModel by viewModel()
 
     private lateinit var importBackupActivityResultLauncher: ActivityResultLauncher<Intent>
     private lateinit var importRawDatabaseActivityResultLauncher: ActivityResultLauncher<Intent>
@@ -116,6 +118,7 @@ class SettingsFragment : Fragment() {
             setupSecurity(binding)
             setupSettings(binding)
         }
+        DriveBackupSettings(this, binding, driveModel, ::importZip).setup()
         setupAbout(binding)
         return binding.root
     }
@@ -259,33 +262,35 @@ class SettingsFragment : Fragment() {
                 model.importXmlBackup(uri)
             }
 
-            MIME_TYPE_ZIP -> {
-                val layout = DialogImportBinding.inflate(layoutInflater, null, false)
-                val password = model.preferences.backupPassword.value
-                layout.InputText.apply {
-                    if (password != PASSWORD_EMPTY) {
-                        setText(password)
-                    }
-                    transformationMethod = PasswordTransformationMethod.getInstance()
-                }
-                layout.InputTextLayout.endIconMode = END_ICON_PASSWORD_TOGGLE
-                layout.Message.apply {
-                    setText(R.string.import_backup_password_hint)
-                    visibility = View.VISIBLE
-                }
-                MaterialAlertDialogBuilder(requireContext())
-                    .setTitle(R.string.backup_password)
-                    .setView(layout.root)
-                    .setPositiveButton(R.string.import_backup) { dialog, _ ->
-                        dialog.cancel()
-                        val usedPassword = layout.InputText.text.toString()
-                        val checkDuplicates = layout.CheckDuplicates.isChecked
-                        model.importZipBackup(uri, usedPassword, checkDuplicates)
-                    }
-                    .setCancelButton()
-                    .show()
-            }
+            MIME_TYPE_ZIP -> importZip(uri)
         }
+    }
+
+    private fun importZip(uri: Uri, onImported: () -> Unit = {}) {
+        val layout = DialogImportBinding.inflate(layoutInflater, null, false)
+        val password = model.preferences.backupPassword.value
+        layout.InputText.apply {
+            if (password != PASSWORD_EMPTY) {
+                setText(password)
+            }
+            transformationMethod = PasswordTransformationMethod.getInstance()
+        }
+        layout.InputTextLayout.endIconMode = END_ICON_PASSWORD_TOGGLE
+        layout.Message.apply {
+            setText(R.string.import_backup_password_hint)
+            visibility = View.VISIBLE
+        }
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.backup_password)
+            .setView(layout.root)
+            .setPositiveButton(R.string.import_backup) { dialog, _ ->
+                dialog.cancel()
+                val usedPassword = layout.InputText.text.toString()
+                val checkDuplicates = layout.CheckDuplicates.isChecked
+                model.importZipBackup(uri, usedPassword, checkDuplicates, onImported)
+            }
+            .setCancelButton()
+            .show()
     }
 
     private fun NotallyXPreferences.setupAppearance(binding: FragmentSettingsBinding) {

@@ -63,6 +63,7 @@ mockitoCore = "5.24.0"
 robolectric = "4.17"
 kotlinxCoroutinesTest = "1.11.0"
 documentfile = "1.1.0"
+playServicesAuth = "22.0.0"
 
 [libraries]
 # AndroidX
@@ -89,6 +90,7 @@ colorpickerview = { group = "com.github.skydoves", name = "colorpickerview", ver
 material = { group = "com.google.android.material", name = "material", version.ref = "material" }
 jsr305 = { group = "com.google.code.findbugs", name = "jsr305", version.ref = "jsr305" }
 fastscroll = { group = "me.zhanghai.android.fastscroll", name = "library", version.ref = "fastscroll" }
+play-services-auth = { group = "com.google.android.gms", name = "play-services-auth", version.ref = "playServicesAuth" }
 zip4j = { group = "net.lingala.zip4j", name = "zip4j", version.ref = "zip4j" }
 sqlcipher = { group = "net.zetetic", name = "sqlcipher-android", version.ref = "sqlcipher" }
 kotlinx-serialization = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerialization" }

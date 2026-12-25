@@ -158,6 +158,8 @@ fun ContextWrapper.readBaseNotes(
 /**
  * We only import the images/files referenced in notes. e.g If someone has added garbage to the ZIP
  * file, like a 100 MB image, ignore it.
+ *
+ * @return false if the password is wrong
  */
 suspend fun ContextWrapper.importZip(
     zipFileUri: Uri,
@@ -165,9 +167,9 @@ suspend fun ContextWrapper.importZip(
     zipPassword: String,
     checkDuplicates: Boolean,
     progress: MutableStateFlow<Progress?>? = null,
-) {
+): Boolean {
     progress?.value = ImportProgress(indeterminate = true)
-    try {
+    return try {
         val result =
             withContext(Dispatchers.IO) {
                 val stream =
@@ -268,10 +270,12 @@ suspend fun ContextWrapper.importZip(
             }
         databaseFolder.clearDirectory()
         showToast(toMessage(result))
+        true
     } catch (e: ZipException) {
         if (e.type == ZipException.Type.WRONG_PASSWORD) {
             log(TAG, throwable = e)
             showToast(R.string.wrong_password)
+            false
         } else {
             throw e
         }

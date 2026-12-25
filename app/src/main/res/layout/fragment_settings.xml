@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:id="@+id/NestedScrollView">
@@ -194,6 +195,64 @@
         <include
           android:id="@+id/PeriodicBackupsMax"
           layout="@layout/preference_stepper" />
+
+        <TextView
+            style="@style/PreferenceHeader"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/google_drive" />
+
+        <include
+            android:id="@+id/DriveAccount"
+            layout="@layout/preference" />
+
+        <LinearLayout
+            android:id="@+id/DriveOptions"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/DriveStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:textAppearance="?attr/textAppearanceBodySmall" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/DriveBackUpNow"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:layout_marginTop="8dp"
+                android:layout_marginEnd="16dp"
+                android:layout_marginBottom="8dp"
+                android:text="@string/drive_back_up_now"
+                app:icon="@drawable/save" />
+
+            <include
+                android:id="@+id/DriveSchedule"
+                layout="@layout/preference" />
+
+            <include
+                android:id="@+id/DrivePeriodInDays"
+                layout="@layout/preference_stepper" />
+
+            <include
+                android:id="@+id/DriveMaxBackups"
+                layout="@layout/preference_stepper" />
+
+            <include
+                android:id="@+id/DriveWifiOnly"
+                layout="@layout/preference" />
+
+            <include
+                android:id="@+id/DriveEncryption"
+                layout="@layout/preference" />
+
+        </LinearLayout>
 
         <View
           android:layout_width="match_parent"

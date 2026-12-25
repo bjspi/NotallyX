@@ -49,6 +49,7 @@ import com.philkes.notallyx.presentation.setupProgressDialog
 import com.philkes.notallyx.presentation.showToast
 import com.philkes.notallyx.presentation.viewmodel.ExportMimeType
 import com.philkes.notallyx.presentation.viewmodel.main.MainActivityViewModel
+import com.philkes.notallyx.presentation.viewmodel.main.fragment.DriveBackupViewModel
 import com.philkes.notallyx.presentation.viewmodel.main.fragment.NotesFragmentViewModel
 import com.philkes.notallyx.presentation.viewmodel.main.fragment.NotesFragmentViewModel.Companion.CURRENT_LABEL_EMPTY
 import com.philkes.notallyx.presentation.viewmodel.main.fragment.NotesFragmentViewModel.Companion.CURRENT_LABEL_NONE
@@ -69,6 +70,7 @@ class MainActivity : LockedActivity<ActivityMainBinding>() {
 
     private val notallyFragmentModel: NotesFragmentViewModel by viewModel()
     private val mainActivityViewModel: MainActivityViewModel by viewModel()
+    private val driveBackupModel: DriveBackupViewModel by viewModel()
 
     private lateinit var navController: NavController
     private lateinit var configuration: AppBarConfiguration
@@ -361,7 +363,13 @@ class MainActivity : LockedActivity<ActivityMainBinding>() {
             add(3, R.id.Reminders, CATEGORY_SYSTEM + 3, R.string.reminders)
                 .setCheckable(true)
                 .setIcon(R.drawable.notifications)
-            add(3, R.id.Settings, CATEGORY_SYSTEM + 4, R.string.settings)
+            add(3, R.id.DriveBackUpNow, CATEGORY_SYSTEM + 4, R.string.drive_back_up_now)
+                .setIcon(R.drawable.save)
+                .setOnMenuItemClickListener {
+                    backUpToDrive()
+                    true
+                }
+            add(3, R.id.Settings, CATEGORY_SYSTEM + 5, R.string.settings)
                 .setCheckable(true)
                 .setIcon(R.drawable.settings)
         }
@@ -387,6 +395,19 @@ class MainActivity : LockedActivity<ActivityMainBinding>() {
                 mainActivityViewModel.preferences.maxLabels.flow.collect { maxLabels ->
                     binding.NavigationView.menu.setupLabelsMenuItems(labels, maxLabels)
                 }
+            }
+        }
+    }
+
+    private fun backUpToDrive() {
+        binding.DrawerLayout.closeDrawer(GravityCompat.START)
+        if (driveBackupModel.isSetUp) {
+            driveBackupModel.backUpNow(manual = true)
+            showToast(R.string.drive_backup_requested)
+        } else {
+            showToast(R.string.drive_set_up_first)
+            if (navController.currentDestination?.id != R.id.Settings) {
+                navigateWithAnimation(R.id.Settings)
             }
         }
     }

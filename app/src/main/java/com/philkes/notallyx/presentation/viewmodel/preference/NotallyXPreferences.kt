@@ -14,6 +14,8 @@ import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.presentation.view.note.MAX_TOC_DEPTH
 import com.philkes.notallyx.presentation.view.note.NoteStyle
 import com.philkes.notallyx.presentation.viewmodel.preference.Constants.PASSWORD_EMPTY
+import com.philkes.notallyx.utils.backup.drive.DriveProblem
+import com.philkes.notallyx.utils.backup.drive.DriveSchedule
 import com.philkes.notallyx.utils.backup.importPreferences
 import com.philkes.notallyx.utils.getExternalBackupsDirectory
 import com.philkes.notallyx.utils.toCamelCase
@@ -277,6 +279,29 @@ class NotallyXPreferences private constructor(private val context: ContextWrappe
         )
     }
 
+    /** Email of the connected Google account, empty if there is none. */
+    val driveAccount = StringPreference("driveAccount", preferences, "")
+    val driveSchedule =
+        createEnumPreference(
+            preferences,
+            "driveSchedule",
+            DriveSchedule.PERIODIC,
+            R.string.drive_schedule,
+        )
+    val drivePeriodInDays =
+        IntPreference("drivePeriodInDays", preferences, 1, 1, 31, R.string.drive_period_days)
+    val driveMaxBackups =
+        IntPreference("driveMaxBackups", preferences, 10, 1, 50, R.string.max_backups)
+    val driveWifiOnly =
+        BooleanPreference("driveWifiOnly", preferences, false, R.string.drive_wifi_only)
+    /** The user agreed to unencrypted backups while no backup password is set. */
+    val driveWithoutPassword = BooleanPreference("driveWithoutPassword", preferences, false)
+    val driveLastBackup = LongPreference("driveLastBackup", preferences, -1L)
+    val driveProblem = createEnumPreference(preferences, "driveProblem", DriveProblem.NONE)
+    /** Hash of the notes in the last backup, to skip backups without changes. */
+    val driveFingerprint = StringPreference("driveFingerprint", preferences, "")
+    val driveInstallation = StringPreference("driveInstallation", preferences, "")
+
     val autoSaveAfterIdleTime =
         IntPreference(
             "autoSaveAfterIdleTime",
@@ -415,6 +440,12 @@ class NotallyXPreferences private constructor(private val context: ContextWrappe
                 databaseEncryptionKey.key,
                 dataInPublicFolder.key,
                 adbAccess.key,
+                driveAccount.key,
+                driveWithoutPassword.key,
+                driveLastBackup.key,
+                driveProblem.key,
+                driveFingerprint.key,
+                driveInstallation.key,
             )
 
     fun toJsonString(): String {
@@ -481,6 +512,16 @@ class NotallyXPreferences private constructor(private val context: ContextWrappe
                 periodicBackups,
                 backupPassword,
                 backupOnSave,
+                driveAccount,
+                driveSchedule,
+                drivePeriodInDays,
+                driveMaxBackups,
+                driveWifiOnly,
+                driveWithoutPassword,
+                driveLastBackup,
+                driveProblem,
+                driveFingerprint,
+                driveInstallation,
                 autoSaveAfterIdleTime,
                 imagesHiddenInOverview,
                 autoRemoveDeletedNotesAfterDays,

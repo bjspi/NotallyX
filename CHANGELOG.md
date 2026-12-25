@@ -15,9 +15,11 @@
 - The paragraph tapped in a home-screen widget is highlighted for a moment in the opened note
 - Links to other notes work in Markdown notes: **Link Note** adds one, a tap opens the note, also in the home-screen widget
 - **Link Chapter** adds a link to a heading of the same Markdown note, like `[Text](#heading)`. A tap unfolds the chapter and scrolls to it
+- Automatic backup to Google Drive: sign in once, then choose when to back up, how many backups to keep and whether to wait for Wi-Fi. Backups are encrypted with the backup password unless you explicitly skip it, and can be restored on another phone. **Back up now** in the main menu or the settings starts one at any time
 
 ### Fixed Bugs
 
+- Deleted notes were never removed automatically, even if **Auto remove deleted Notes permanently after** was set
 - Less space between the lines of long Markdown headings
 - Links in the Markdown preview could only be opened in read-only mode; in edit mode a tap opened the source instead
 - URLs typed earlier without a link could not be tapped in read-only rich-text notes

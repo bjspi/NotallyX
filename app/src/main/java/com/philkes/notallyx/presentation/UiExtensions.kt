@@ -448,6 +448,15 @@ fun StateFlow<out Progress?>.setupProgressDialog(activity: Activity) {
     setupProgressDialog(activity, activity.layoutInflater, activity as LifecycleOwner)
 }
 
+@JvmName("setupFragmentProgressDialogStateFlow")
+fun StateFlow<out Progress?>.setupProgressDialog(fragment: Fragment) {
+    setupProgressDialog(
+        fragment.requireContext(),
+        fragment.layoutInflater,
+        fragment.viewLifecycleOwner,
+    )
+}
+
 @JvmName("setupImportProgressDialogStateFlow")
 fun StateFlow<out Progress?>.setupImportProgressDialog(fragment: Fragment) {
     setupProgressDialog(

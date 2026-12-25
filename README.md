@@ -10,16 +10,25 @@
 
 - New text notes use Markdown by default. Change this under **Settings → Appearance → Markdown for new notes** or use **Note format** in a note’s menu to switch between Markdown and rich text. Backups preserve each note’s format.
 - The list and grid overviews, the opened note, and the home-screen widget render Markdown. Previews support headings, subheadings, nested and numbered lists, inline formatting, quotes, task checkboxes, and code with a subtle background. [Grid preview](app/src/screenshots/ScreenshotTests/markdownNote/grid.png)
-- Tap directly in the text of an editable Markdown note to edit its source. Press Enter once for a line break and twice for a blank line. Closing the keyboard restores the rendered preview.
+- Tap directly in the text of a Markdown note to edit it in its rendered look. The Markdown syntax only shows on the line with the cursor. One button switches between reading, editing and the plain source.
+- Insert images at the cursor. Crop them when inserting and resize them with two fingers or a long press.
 - Imported Markdown text notes retain their source. Markdown files containing only task entries can be imported as checklists. Exporting a Markdown note as `.md` preserves its source.
 - Markdown notes show a two-level **Table of contents** by default. Tap an entry to jump to its chapter. The same numbers appear beside headings in the preview, overview and widget, leaving the Markdown source unchanged. Choose **Table of contents** in the note’s menu to turn numbering off or select up to six levels. These settings are local to each note on this device.
 - **Collapsible chapters** and the **Floating contents button** are on by default. Tap an arrow to fold a section and its subheadings. Use **Expand all** or **Collapse all** in the top toolbar to change every chapter at once. The preview and widget share folded chapters until the text changes. Search and source editing always show the complete note.
+- The current chapter stays on top while you scroll. Tap it to go back to where the chapter starts.
 - Tap the floating button to pick a chapter while scrolling. The picker uses the selected depth, or two levels when the contents at the top are off. Choosing a chapter expands it and any folded parents.
 - URLs written as plain text that start with `http://`, `https://` or `www.` become links in the preview, except inside code.
 
+### Note styles
+
+- Six styles set the font, spacing, headings and colors of Markdown notes: **Standard**, **Compact**, **Book**, **Modern**, **Magazine** and **Terminal**. Choose one for a single note in its menu, or for all notes under **Settings → Appearance**. The home-screen widget uses the same style.
+- Notes exported as HTML have foldable chapters and working links to chapters.
+
 ### Links
 
-- Tap a link in the Markdown preview to open or copy it, in read-only and edit mode alike. Tapping elsewhere in the text still opens the source for editing.
+- Tap a link in the Markdown preview to open or copy it, in read-only and edit mode alike. Tapping elsewhere in the text still starts editing. Links to websites open after you confirm them. For YouTube links, the dialog also shows the title and a preview image.
+- **Link Note** in the add menu inserts a link to another note, also in Markdown notes. A tap opens that note. Importing a backup keeps these links working.
+- **Link Chapter** inserts a link to a heading of the same Markdown note, such as `[Text](#heading)`. A tap unfolds the chapter and scrolls to it.
 - URLs you type into a rich-text note become links as soon as you type a space or a line break, just like pasted URLs. In read-only mode, URLs typed earlier without a link can be tapped as well.
 
 ### Home-screen widget
@@ -29,8 +38,27 @@
 - In the **Select note** list, each row has a color stripe based on its note and a lightly tinted background that alternates between rows. The **home icon** in the list header opens the main notes overview.
 - Tap the **Voice+ microphone** to record. Android may ask for microphone permission the first time. The widget shows the elapsed time. **Stop** attaches the M4A recording to the note that was selected when recording began, even if you switch the widget to a different note mid-recording.
 - Tap the **trash icon** while recording to open a confirmation dialog. **Discard** ends the recording without attaching it. **Cancel** keeps it running.
-- Tap a line with a link to open it, or the note link it points to. Lines with several links and the rest of the text open the note.
+- Tap a line with a link to open the website, note or chapter it points to. Lines with several links and the rest of the text open the note.
+- The note opens at the place you see in the widget, and the tapped paragraph is highlighted for two seconds.
 - When a Markdown note shows its table of contents, the widget lists it at the top. Tap a chapter to show the note from there. **↑ Back to contents** at the top returns to the whole note.
+
+### Backup to Google Drive
+
+- Sign in once under **Settings → Google Drive**. After that, NotallyX backs up all notes and attachments to your own Drive by itself, into the folder **NotallyX**.
+- Choose when to back up: after changes, every 1 to 31 days, or only by hand. Automatic backups are skipped when nothing has changed. **Back up now** in the main menu or the settings creates one at any time. Turn on **Only on Wi-Fi** to save mobile data. It is off by default.
+- Set how many backups to keep, 10 by default. When there are too many, several backups of one day are thinned out first, so earlier days stay available. Only backups of this installation are deleted, those of your other devices stay.
+- Backups are encrypted with your backup password (AES-256) before they leave the phone. Without a password, you have to agree to unencrypted backups explicitly. There is no way to recover a lost password.
+- To restore, on a new phone as well, sign in with the same account and tap the account → **Restore from Google Drive**. The notes are added to the existing ones.
+- The app can only see the files it created itself, not the rest of your Drive. It needs the Google Play services, everything else works without them. [Setup and details](documentation/docs/features/backups.mdx)
+
+#### Google Drive in your own builds
+
+Google recognizes the app by its package name and signing certificate. The releases of this fork are registered, there is nothing to set up. If you sign the app with your own key, create a free project for it:
+
+1. Create a project in the [Google Cloud Console](https://console.cloud.google.com/) and enable the **Google Drive API**. A billing account is not needed.
+2. Set up the consent screen under **Google Auth Platform** with the audience **External** and the scope `https://www.googleapis.com/auth/drive.file`.
+3. Create a client of the type **Android** with your package name and the SHA-1 fingerprint of your certificate (`./gradlew signingReport`). The app contains no client ID or secret.
+4. Publish the app under **Audience**. In the testing state, Google withdraws the access after 7 days.
 
 ### ADB access
 
@@ -102,7 +130,7 @@ Full guide: [ADB access](documentation/docs/features/adb-access.md).
 * **Undo/Redo actions**
 * Use **Home Screen Widget** to access important notes fast
 * **Lock your notes via Biometric/PIN**
-* Configurable **auto-backups**
+* Configurable **auto-backups**, on the device or to Google Drive
 * **Import from other apps** such as [Evernote](https://evernote.com/), [Google Keep](https://keep.google.com/), [Quillpad](https://quillpad.github.io/)
 * Create quick audio notes
 * Display the notes either in a **List or Grid**

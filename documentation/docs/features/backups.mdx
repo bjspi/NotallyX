@@ -21,6 +21,45 @@ NotallyX can automatically back up your notes to prevent data loss:
     - **Periodic Backups**: Automatically creates backups at regular day intervals.
     - **Maximum Backups to Keep**: Automatically cleans up older backups beyond your specified limit.
 
+## Google Drive
+
+NotallyX can back up to your own Google Drive. You only sign in once.
+
+1. Open Settings and go to **Google Drive**.
+2. Tap **Google account**.
+3. Set a backup password, or tick **Back up without a password**. You are only asked if there is no backup password yet.
+4. Choose your Google account and allow access. The first backup starts right away.
+
+### Options
+
+- **When to back up**
+    - **After changes**: 5 minutes after the last change to a note or label.
+    - **Regularly**: every 1 to 31 days, set by **Days between backups**. This is the default, with one day.
+    - **Only by hand**: nothing is backed up until you tap **Back up now**.
+- **Amount of backups to keep**: 1 to 50, 10 by default. If there are more, the newest ones are always kept. Of the older ones, several backups of the same day are deleted first. Backups of other devices or of an earlier installation are never deleted automatically.
+- **Only on Wi-Fi**: off by default. Every backup contains all notes and attachments, so turn this on if you have many images or a small data plan. A metered Wi-Fi, such as a phone's hotspot, counts as mobile data.
+- **Encryption**: shows whether backups are encrypted, and lets you set a password.
+
+**Back up now**, in the main menu and in the settings, creates a backup right away, whatever is set under **When to back up**. Automatic backups are skipped if nothing has changed since the last one. Android decides on the exact time and may delay backups to save battery. A backup that starts while the app is open shows a notification until it is finished. If a backup fails for good, you get a notification and the reason is shown below the account.
+
+### Encryption
+
+Backups are encrypted with the [backup password](#backup-password-encryption) on the phone, before the upload. Nobody can recover a lost password, neither Google nor the app. A new password applies to new backups, older ones keep the password they were created with. If you clear the password, backups to Google Drive stop until you set a new one or allow backups without a password.
+
+The amount of notes, the model of the phone and the time of the backup are stored unencrypted next to the file, to tell the backups apart.
+
+### Restoring from Google Drive
+
+1. On a new phone, connect the same Google account first, as described above.
+2. Tap the account → **Restore from Google Drive** and choose a backup.
+3. Enter the password of the backup and tap **Import backup**.
+
+### Access and disconnecting
+
+The app may only see and change files it created itself, the rest of your Drive stays invisible to it. **Disconnect** stops the backups and keeps the files in your Drive. To withdraw the access as well, remove NotallyX under **Third-party apps & services** in your Google account.
+
+The connection uses the Google Play services on the device. Builds signed with another key need their own Google Cloud project, see the [README](https://github.com/bjspi/NotallyX#google-drive-in-your-own-builds).
+
 ## Manual Backup
 
 You can also create backups manually at any time:

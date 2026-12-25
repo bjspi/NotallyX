@@ -232,7 +232,7 @@ class LongPreference(val key: String, sharedPreferences: SharedPreferences, defa
 }
 
 class StringPreference(
-    private val key: String,
+    val key: String,
     sharedPreferences: SharedPreferences,
     defaultValue: String,
     titleResId: Int? = null,
