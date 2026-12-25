@@ -9,12 +9,14 @@ import com.philkes.notallyx.data.imports.ImportResult
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.Label
 import com.philkes.notallyx.data.model.LabelsInBaseNote
+import com.philkes.notallyx.data.model.NoteFormat
 import com.philkes.notallyx.data.model.SpanRepresentation
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.data.model.createNoteUrl
 import com.philkes.notallyx.data.model.getNoteIdFromUrl
 import com.philkes.notallyx.data.model.getNoteTypeFromUrl
 import com.philkes.notallyx.data.model.isNoteUrl
+import com.philkes.notallyx.data.model.remapMarkdownNoteLinks
 import com.philkes.notallyx.utils.NoteSplitUtils
 
 @Dao
@@ -85,7 +87,7 @@ abstract class CommonDao(private val database: NotallyDatabase) {
     /**
      * Import backup with remapping of note links inside spans. Uses a single bulk insert to obtain
      * new IDs, builds an oldId->newId mapping based on [originalIds] order, then rewrites any
-     * note:// links in spans to reference the newly created IDs.
+     * note:// links in spans and Markdown to reference the newly created IDs.
      */
     @Transaction
     open suspend fun importBackup(
@@ -102,6 +104,7 @@ abstract class CommonDao(private val database: NotallyDatabase) {
         // Keep all inserted note ids with their spans for remapping pass
         val insertedParts = ArrayList<Pair<Long, List<SpanRepresentation>>>()
         val linkedParts = mutableSetOf<Long>()
+        val markdownParts = mutableListOf<Long>()
         var corrupted = readCorrupted
         var insertedCount = 0
         var duplicates = 0
@@ -139,6 +142,7 @@ abstract class CommonDao(private val database: NotallyDatabase) {
             // The splitter inserts the last part first. Every other part ends in a link
             // created with the new database ID, which must not be remapped as a backup ID.
             parts.drop(1).mapTo(linkedParts) { it.first }
+            if (original.format == NoteFormat.MARKDOWN) parts.mapTo(markdownParts) { it.first }
             insertedCount++
         }
 
@@ -165,6 +169,12 @@ abstract class CommonDao(private val database: NotallyDatabase) {
                     Log.e("Import", "Failed to update spans for noteId: ${noteId})", e)
                 }
             }
+        }
+
+        for (noteId in markdownParts) {
+            val body = baseNoteDao.get(noteId)?.body ?: continue
+            val updated = body.remapMarkdownNoteLinks(idMap)
+            if (updated != body) baseNoteDao.updateBody(noteId, updated)
         }
 
         val labelDaoForRemap = database.getLabelDao()

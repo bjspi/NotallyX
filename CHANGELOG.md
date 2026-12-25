@@ -13,6 +13,8 @@
 - Quotes, code blocks and inline code in opened Markdown notes have a rounded background, and horizontal rules span the whole width
 - Chapters of Markdown notes can be folded in exported HTML files
 - The paragraph tapped in a home-screen widget is highlighted for a moment in the opened note
+- Links to other notes work in Markdown notes: **Link Note** adds one, a tap opens the note, also in the home-screen widget
+- **Link Chapter** adds a link to a heading of the same Markdown note, like `[Text](#heading)`. A tap unfolds the chapter and scrolls to it
 
 ### Fixed Bugs
 

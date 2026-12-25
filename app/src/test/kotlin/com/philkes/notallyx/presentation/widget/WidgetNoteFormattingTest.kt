@@ -2,6 +2,7 @@ package com.philkes.notallyx.presentation.widget
 
 import android.app.Activity
 import android.appwidget.AppWidgetHostView
+import android.content.Intent
 import android.graphics.Typeface
 import android.os.Parcel
 import android.text.SpannableStringBuilder
@@ -29,6 +30,7 @@ import com.philkes.notallyx.data.imports.google.GoogleKeepImporterTest.Companion
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.NoteFormat
 import com.philkes.notallyx.data.model.SpanRepresentation
+import com.philkes.notallyx.presentation.activity.note.EditActivity.Companion.EXTRA_SELECTED_BASE_NOTE
 import com.philkes.notallyx.presentation.view.note.NoteStyle
 import com.philkes.notallyx.test.app
 import com.philkes.notallyx.test.database
@@ -47,6 +49,11 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
+import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
+
+/** Hidden in [RemoteViews]. */
+private const val FLAG_WIDGET_IS_COLLECTION_CHILD = 2
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "en-rUS-mdpi")
@@ -82,6 +89,36 @@ class WidgetNoteFormattingTest {
         } finally {
             preferences.newNotesUseMarkdown.save(preferences.newNotesUseMarkdown.defaultValue)
         }
+    }
+
+    @Test
+    fun aRowWithOneLinkLeadsToTheLinkedNoteOrChapter() {
+        val body = "[A](note://7/LIST)\n[B](#ziel)\nText\n\n# Ziel"
+        val note = createBaseNote(body = body).copy(format = NoteFormat.MARKDOWN)
+        val id = runBlocking { database.getBaseNoteDao().insert(note) }
+        preferences.setMarkdownTocDepth(id, 0)
+        val factory = WidgetFactory(app, id).apply { onDataSetChanged() }
+        val fillInIntent = app.resources.getIdentifier("fillInIntent", "id", "android")
+        val parent = FrameLayout(hostActivity())
+        val taps =
+            List(3) {
+                val row = roundTrip(factory.getViewAt(it))
+                // As the launcher does for rows of a list, only these can fill in an intent
+                ReflectionHelpers.callInstanceMethod<Unit>(
+                    row,
+                    "addFlags",
+                    ClassParameter.from(Int::class.java, FLAG_WIDGET_IS_COLLECTION_CHILD),
+                )
+                val response = row.apply(parent.context, parent).getTag(fillInIntent)
+                ReflectionHelpers.getField<Intent>(response, "mFillIntent")
+            }
+        val (list, chapter, text) = taps
+        assertEquals(WidgetProvider.ACTION_OPEN_LIST, list.action)
+        assertEquals(7L, list.getLongExtra(EXTRA_SELECTED_BASE_NOTE, 0))
+        assertEquals(WidgetProvider.ACTION_OPEN_NOTE, chapter.action)
+        assertEquals(id, chapter.getLongExtra(EXTRA_SELECTED_BASE_NOTE, 0))
+        assertEquals("#ziel", chapter.getStringExtra(WidgetProvider.EXTRA_CHAPTER_LINK))
+        assertNull(text.getStringExtra(WidgetProvider.EXTRA_CHAPTER_LINK))
     }
 
     @Test

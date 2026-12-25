@@ -22,6 +22,14 @@ class AddNoteBottomSheet(actionHandler: NoteActionHandler, @ColorInt color: Int?
                         actionHandler.addNoteLink()
                         true
                     },
-                )
+                ) +
+                if (actionHandler.isMarkdown)
+                    listOf(
+                        Action(R.string.link_chapter, R.drawable.link) { _ ->
+                            actionHandler.addChapterLink()
+                            true
+                        }
+                    )
+                else emptyList()
     }
 }

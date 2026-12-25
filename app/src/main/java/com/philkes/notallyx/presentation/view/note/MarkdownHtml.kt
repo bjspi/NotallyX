@@ -1,15 +1,22 @@
 package com.philkes.notallyx.presentation.view.note
 
+import com.philkes.notallyx.data.model.isNoteUrl
 import com.philkes.notallyx.utils.findBareUrls
+import org.commonmark.node.AbstractVisitor
+import org.commonmark.node.Code
 import org.commonmark.node.Document
+import org.commonmark.node.HardLineBreak
 import org.commonmark.node.Heading
+import org.commonmark.node.HtmlInline
 import org.commonmark.node.Image
 import org.commonmark.node.Link
 import org.commonmark.node.ListItem
 import org.commonmark.node.Node
 import org.commonmark.node.Paragraph
+import org.commonmark.node.SoftLineBreak
 import org.commonmark.node.Text
 import org.commonmark.parser.Parser
+import org.commonmark.renderer.html.AttributeProvider
 import org.commonmark.renderer.html.CoreHtmlNodeRenderer
 import org.commonmark.renderer.html.HtmlNodeRendererContext
 import org.commonmark.renderer.html.HtmlRenderer
@@ -20,6 +27,8 @@ private val renderer =
         .extensions(markdownExtensions)
         .escapeHtml(true)
         .sanitizeUrls(true)
+        .urlSanitizer(markdownUrlSanitizer)
+        .attributeProviderFactory { HeadingIds() }
         .softbreak("<br />")
         .nodeRendererFactory(::WebHtmlRenderer)
         .build()
@@ -51,6 +60,47 @@ internal const val MARKDOWN_HTML_STYLE =
 
 /** Renders [source] for browsers, where the chapter below each heading can be folded. */
 internal fun markdownToHtml(source: String): String = renderer.render(parser.parse(source))
+
+/** Lets links to a heading of the note jump there, one instance is used per rendering. */
+private class HeadingIds : AttributeProvider {
+    private val anchors = HeadingAnchors()
+
+    override fun setAttributes(
+        node: Node,
+        tagName: String,
+        attributes: MutableMap<String, String>,
+    ) {
+        if (node !is Heading) return
+        val title = node.plainText()
+        if (title.isNotBlank()) attributes["id"] = anchors.next(title)
+    }
+
+    private fun Heading.plainText() = buildString {
+        accept(
+            object : AbstractVisitor() {
+                override fun visit(text: Text) {
+                    append(text.literal)
+                }
+
+                override fun visit(code: Code) {
+                    append(code.literal)
+                }
+
+                override fun visit(html: HtmlInline) {
+                    append(html.literal)
+                }
+
+                override fun visit(lineBreak: SoftLineBreak) {
+                    append(' ')
+                }
+
+                override fun visit(lineBreak: HardLineBreak) {
+                    append(' ')
+                }
+            }
+        )
+    }
+}
 
 private class WebHtmlRenderer(context: HtmlNodeRendererContext) : CoreHtmlNodeRenderer(context) {
     private val writer = context.writer
@@ -111,6 +161,11 @@ private class WebHtmlRenderer(context: HtmlNodeRendererContext) : CoreHtmlNodeRe
             }
         }
         writer.text(literal.substring(end))
+    }
+
+    // Another note cannot be opened from the file, only its title is of use there
+    override fun visit(link: Link) {
+        if (link.destination.isNoteUrl()) visitChildren(link) else super.visit(link)
     }
 
     // Only its description, as in the app. The images of the note follow after the text.

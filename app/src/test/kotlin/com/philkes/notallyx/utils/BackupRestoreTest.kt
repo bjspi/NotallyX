@@ -7,6 +7,7 @@ import com.philkes.notallyx.data.dao.BaseNoteDao.Companion.MAX_BODY_CHAR_LENGTH
 import com.philkes.notallyx.data.imports.google.GoogleKeepImporterTest.Companion.createBaseNote
 import com.philkes.notallyx.data.model.Audio
 import com.philkes.notallyx.data.model.Converters
+import com.philkes.notallyx.data.model.NoteFormat
 import com.philkes.notallyx.data.model.SpanRepresentation
 import com.philkes.notallyx.data.model.getNoteIdFromUrl
 import com.philkes.notallyx.test.app
@@ -54,6 +55,35 @@ class BackupRestoreTest {
                 notes.flatMap { it.audios },
                 database.getBaseNoteDao().getAll().flatMap { it.audios },
             )
+        }
+
+    @Test
+    fun linksInMarkdownLeadToTheRestoredNotes() =
+        runBlocking(Dispatchers.IO) {
+            val dao = database.getBaseNoteDao()
+            // Takes the ID that a note of the backup had
+            dao.insert(createBaseNote(title = "Other", body = "x"))
+            val notes =
+                listOf(
+                    createBaseNote(title = "Target", body = "t"),
+                    createBaseNote(title = "Index", body = "[T](note://1/NOTE) [X](note://77/LIST)")
+                        .copy(format = NoteFormat.MARKDOWN),
+                    createBaseNote(title = "Text", body = "[T](note://1/NOTE)"),
+                )
+            suspend fun restore() =
+                database
+                    .getCommonDao()
+                    .importBackup(notes, listOf(1L, 2L, 3L), emptyList(), 0, true)
+            assertEquals(3, restore().inserted)
+            val target = dao.getByTitle("Target").single().id
+            assertTrue(target != 1L)
+            assertEquals(
+                "[T](note://$target/NOTE) [X](note://77/LIST)",
+                dao.getByTitle("Index").single().body,
+            )
+            assertEquals("[T](note://1/NOTE)", dao.getByTitle("Text").single().body)
+            // The changed IDs do not make it a different note
+            assertEquals(3, restore().duplicates)
         }
 
     @Test

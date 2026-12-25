@@ -703,6 +703,11 @@ abstract class EditActivity(private val type: Type) : LockedActivity<ActivityEdi
     /** Shows freshly imported [images] inside the text, only text notes support this. */
     open fun insertInlineImages(images: List<FileAttachment>) {}
 
+    open fun insertMarkdownLink(text: String, url: String) {}
+
+    /** Inserts a link to one of the headings of the note. */
+    open fun chooseLinkedChapter() {}
+
     /** Called after the user deleted [images] of the note in the image viewer. */
     open fun onImagesDeleted(images: List<FileAttachment>) {}
 

@@ -22,6 +22,7 @@ import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.ColorString
 import com.philkes.notallyx.data.model.FileAttachment
 import com.philkes.notallyx.data.model.Folder
+import com.philkes.notallyx.data.model.NoteFormat
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.data.model.createNoteUrl
 import com.philkes.notallyx.presentation.activity.note.NoteActionHandler.Companion.REQUEST_NOTIFICATION_PERMISSION_PIN_TO_STATUS
@@ -68,6 +69,9 @@ class NoteActionHandler(
     lateinit var pickNoteUpdateActivityResultLauncher: ActivityResultLauncher<Intent>
 
     lateinit var selectedSpan: URLSpan
+
+    val isMarkdown: Boolean
+        get() = notallyModel.format == NoteFormat.MARKDOWN
 
     fun setupActivityResultLaunchers() {
         recordAudioActivityResultLauncher =
@@ -200,7 +204,9 @@ class NoteActionHandler(
                                     { "result.data is null for pickNoteNewActivityResultLauncher" },
                                 )
                                 .getPickedNoteData()
-                        if (emptyTitle) {
+                        if (isMarkdown) {
+                            activity.insertMarkdownLink(title, url)
+                        } else if (emptyTitle) {
                             activity.binding.EnterBody.showAddLinkDialog(
                                 activity,
                                 presetDisplayText = title,
@@ -504,6 +510,8 @@ class NoteActionHandler(
     fun addNoteLink() {
         linkNote(pickNoteNewActivityResultLauncher)
     }
+
+    fun addChapterLink() = activity.chooseLinkedChapter()
 
     fun updateNoteLink(span: URLSpan) {
         selectedSpan = span

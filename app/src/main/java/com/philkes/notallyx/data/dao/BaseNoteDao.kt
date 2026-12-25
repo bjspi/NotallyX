@@ -20,6 +20,7 @@ import com.philkes.notallyx.data.model.NoteFormat
 import com.philkes.notallyx.data.model.Reminder
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.data.model.toText
+import com.philkes.notallyx.data.model.withoutNoteLinkIds
 import com.philkes.notallyx.presentation.getQuantityString
 import com.philkes.notallyx.presentation.showToast
 import com.philkes.notallyx.utils.charLimit
@@ -30,7 +31,12 @@ import kotlinx.coroutines.flow.map
 /** File names are local attachment identities. Matching titles and text alone lose voice notes. */
 internal fun BaseNoteDao.findDuplicateId(note: BaseNote): Long? {
     fun content(value: BaseNote): String {
-        val raw = if (value.type == Type.NOTE) value.body else value.items.toText()
+        val raw =
+            when {
+                value.type == Type.LIST -> value.items.toText()
+                value.format == NoteFormat.MARKDOWN -> value.body.withoutNoteLinkIds()
+                else -> value.body
+            }
         return raw.replace("\r\n", "\n")
             .replace("\r", "\n")
             .trim()
@@ -175,6 +181,8 @@ interface BaseNoteDao {
 
     @Query("SELECT * FROM BaseNote WHERE id = :id") fun get(id: Long): BaseNote?
 
+    @Query("SELECT type FROM BaseNote WHERE id = :id") suspend fun getType(id: Long): Type?
+
     @Query("SELECT * FROM BaseNote WHERE title = :title")
     fun getByTitle(title: String): List<BaseNote>
 
@@ -279,6 +287,9 @@ interface BaseNoteDao {
 
     @Query("UPDATE BaseNote SET reminders = :reminders WHERE id = :id")
     suspend fun updateReminders(id: Long, reminders: List<Reminder>)
+
+    @Query("UPDATE BaseNote SET body = :body WHERE id = :id")
+    suspend fun updateBody(id: Long, body: String)
 
     @Query("UPDATE BaseNote SET spans = :spans WHERE id = :id")
     suspend fun updateSpans(

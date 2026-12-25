@@ -23,4 +23,7 @@
     <string name="toc_main_headings">Nur Hauptkapitel</string>
     <string name="toc_levels">%1$d Ebenen · %2$s)</string>
     <string name="widget_back_to_contents">↑ Zurück zum Inhalt</string>
+    <string name="link_chapter">Kapitel verlinken</string>
+    <string name="no_chapters">Diese Notiz hat noch keine Überschriften</string>
+    <string name="cant_find_chapter">Kann Kapitel nicht finden. Vielleicht wurde die Überschrift geändert</string>
 </resources>

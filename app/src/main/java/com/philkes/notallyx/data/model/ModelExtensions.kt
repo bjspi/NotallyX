@@ -38,10 +38,24 @@ import org.json.JSONObject
 private const val NOTE_URL_PREFIX = "note://"
 private val NOTE_URL_POSTFIX_NOTE = "/${Type.NOTE.name}"
 private val NOTE_URL_POSTFIX_LIST = "/${Type.LIST.name}"
+private const val NOTE_URL_PATTERN = """note://(\d{1,18})/(NOTE|LIST)"""
+private val NOTE_URL = Regex(NOTE_URL_PATTERN)
+private val MARKDOWN_NOTE_LINK = Regex("""(?<=]\()$NOTE_URL_PATTERN(?=\))""")
 
+/** Whether this is a complete link to a note, other links with this scheme can be typed by hand. */
 fun CharSequence?.isNoteUrl(): Boolean {
-    return this?.let { startsWith(NOTE_URL_PREFIX) } ?: false
+    return this?.let(NOTE_URL::matches) ?: false
 }
+
+/** Points the links to other notes in this Markdown text to the new IDs in [newIds]. */
+fun String.remapMarkdownNoteLinks(newIds: Map<Long, Long>): String =
+    replace(MARKDOWN_NOTE_LINK) { link ->
+        val (id, type) = link.destructured
+        newIds[id.toLong()]?.createNoteUrl(Type.valueOf(type)) ?: link.value
+    }
+
+/** This Markdown text without the IDs of linked notes, which differ after an import. */
+fun String.withoutNoteLinkIds(): String = replace(MARKDOWN_NOTE_LINK, NOTE_URL_PREFIX)
 
 fun Long.createNoteUrl(type: Type): String {
     val postfix =

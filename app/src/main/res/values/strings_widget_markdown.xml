@@ -26,4 +26,7 @@
     <string name="toc_main_headings">Main headings only</string>
     <string name="toc_levels">%1$d levels · %2$s)</string>
     <string name="widget_back_to_contents">↑ Back to contents</string>
+    <string name="link_chapter">Link Chapter</string>
+    <string name="no_chapters">This note has no headings yet</string>
+    <string name="cant_find_chapter">Can’t find chapter. Its heading may have been changed</string>
 </resources>

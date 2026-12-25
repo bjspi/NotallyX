@@ -54,6 +54,7 @@ private val markdownRenderer =
         .extensions(markdownExtensions)
         .escapeHtml(true)
         .sanitizeUrls(true)
+        .urlSanitizer(markdownUrlSanitizer)
         .softbreak("<br />")
         .nodeRendererFactory(::MarkdownHtmlRenderer)
         .build()

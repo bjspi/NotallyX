@@ -960,6 +960,9 @@ class WidgetProvider : AppWidgetProvider() {
                 intent.sourceBounds = it.sourceBounds
                 val offset = it.getIntExtra(EXTRA_TEXT_OFFSET, -1)
                 if (offset >= 0) intent.putExtra(EXTRA_TEXT_OFFSET, offset)
+                it.getStringExtra(EXTRA_CHAPTER_LINK)?.let { link ->
+                    intent.putExtra(EXTRA_CHAPTER_LINK, link)
+                }
             }
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             return intent
@@ -1014,6 +1017,8 @@ class WidgetProvider : AppWidgetProvider() {
         const val EXTRA_POSITION = "notallyx.intent.extra.com.philkes.notallyx.EXTRA_POSITION"
         private const val CONTROLS_HEIGHT_DP = 48
         internal const val EXTRA_TEXT_OFFSET = "com.philkes.notallyx.EXTRA_WIDGET_TEXT_OFFSET"
+        /** A tapped link to a heading of the note, which is then shown instead of the row. */
+        internal const val EXTRA_CHAPTER_LINK = "com.philkes.notallyx.EXTRA_WIDGET_CHAPTER_LINK"
     }
 }
 

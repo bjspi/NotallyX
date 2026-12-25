@@ -32,6 +32,7 @@ import com.philkes.notallyx.presentation.view.note.InlineImages
 import com.philkes.notallyx.presentation.view.note.MarkdownHeadingSpan
 import com.philkes.notallyx.presentation.view.note.MarkdownLook
 import com.philkes.notallyx.presentation.view.note.NoteStyle
+import com.philkes.notallyx.presentation.view.note.isChapterLink
 import com.philkes.notallyx.presentation.view.note.prefix
 import com.philkes.notallyx.presentation.view.note.renderedBody
 import com.philkes.notallyx.presentation.viewmodel.preference.NotallyXPreferences
@@ -276,6 +277,9 @@ class WidgetFactory(
                                     link.getNoteTypeFromUrl(),
                                     link.getNoteIdFromUrl(),
                                 )
+                            link.isChapterLink() ->
+                                getWidgetOpenNoteIntent(note.type, note.id, row.start)
+                                    .putExtra(WidgetProvider.EXTRA_CHAPTER_LINK, link)
                             else -> getWidgetOpenLinkIntent(link)
                         },
                     )

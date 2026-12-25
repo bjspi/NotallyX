@@ -47,12 +47,12 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.radiobutton.MaterialRadioButton
 import com.google.android.material.slider.Slider
 import com.philkes.notallyx.R
+import com.philkes.notallyx.data.NotallyDatabase
 import com.philkes.notallyx.data.model.FileAttachment
 import com.philkes.notallyx.data.model.NoteFormat
 import com.philkes.notallyx.data.model.NoteViewMode
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.data.model.getNoteIdFromUrl
-import com.philkes.notallyx.data.model.getNoteTypeFromUrl
 import com.philkes.notallyx.data.model.isNoteUrl
 import com.philkes.notallyx.databinding.BottomTextFormattingMenuBinding
 import com.philkes.notallyx.databinding.DialogMarkdownNavigationBinding
@@ -91,10 +91,14 @@ import com.philkes.notallyx.presentation.view.note.TextFormattingAdapter
 import com.philkes.notallyx.presentation.view.note.action.Action
 import com.philkes.notallyx.presentation.view.note.action.AddNoteBottomSheet
 import com.philkes.notallyx.presentation.view.note.applyMarkdownLiveStyle
+import com.philkes.notallyx.presentation.view.note.chapterLinks
 import com.philkes.notallyx.presentation.view.note.confirmOpenLink
 import com.philkes.notallyx.presentation.view.note.headings
+import com.philkes.notallyx.presentation.view.note.isChapterLink
+import com.philkes.notallyx.presentation.view.note.linkedBy
 import com.philkes.notallyx.presentation.view.note.markdownChapters
 import com.philkes.notallyx.presentation.view.note.markdownHeadings
+import com.philkes.notallyx.presentation.view.note.markdownLinkInsertion
 import com.philkes.notallyx.presentation.view.note.markdownLiveRanges
 import com.philkes.notallyx.presentation.view.note.markdownRenderedOffset
 import com.philkes.notallyx.presentation.view.note.markdownSourceOffset
@@ -717,19 +721,28 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
 
     /**
      * Shows the note scrolled like the widget it was opened from, with the tapped row in view.
-     * Widget offsets refer to the displayed text, including any Markdown rendering.
+     * Widget offsets refer to the displayed text, including any Markdown rendering. A tapped link
+     * to a chapter shows that chapter instead.
      */
     private fun scrollToWidgetRow() {
         val widgetOffset = pendingWidgetOffset ?: return
         pendingWidgetOffset = null
-        val original = if (isMarkdown) widgetOffset + leadingLines else widgetOffset
-        if (isMarkdown) revealChapter(original, includeHeading = false)
+        val link = intent.getStringExtra(WidgetProvider.EXTRA_CHAPTER_LINK)
+        val linked = link?.takeIf { isMarkdown }?.let(headings::linkedBy)
+        val original =
+            linked?.start ?: if (isMarkdown) widgetOffset + leadingLines else widgetOffset
+        if (isMarkdown) revealChapter(original, includeHeading = linked != null)
         val offset =
             if (isMarkdown) chapterPreview?.visibleOffset(original) ?: original else original
         val body = if (isMarkdown) binding.MarkdownPreview else binding.EnterBody
         binding.ScrollView.doOnPreDraw {
             val layout = body.layout ?: return@doOnPreDraw
             if (offset > layout.text.length || !body.isVisible) return@doOnPreDraw
+            if (linked != null) {
+                keepLineAt(body, offset, 0)
+                flashParagraph(body, offset)
+                return@doOnPreDraw
+            }
             val rowY = body.contentY(layout.getLineForOffset(offset))
             val top = widgetTop(body, offset)
             // A widget that is not scrolled starts with the note, like the app with its title
@@ -1206,7 +1219,8 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         toc.movementMethod = android.text.method.LinkMovementMethod.getInstance()
     }
 
-    private fun scrollToPreviewOffset(offset: Int) {
+    /** @param flash whether to color the text there for a moment */
+    private fun scrollToPreviewOffset(offset: Int, flash: Boolean = false) {
         if (notallyModel.isEditingSource) {
             val source = notallyModel.body.toString()
             val heading = markdownSourceOffset(renderedMarkdown, source, offset)
@@ -1223,11 +1237,13 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         revealChapter(offset, includeHeading = true)
         binding.MarkdownPreview.doOnLayout {
             val layout = binding.MarkdownPreview.layout ?: return@doOnLayout
-            val line = layout.getLineForOffset(chapterPreview?.visibleOffset(offset) ?: offset)
+            val visibleOffset = chapterPreview?.visibleOffset(offset) ?: offset
+            val line = layout.getLineForOffset(visibleOffset)
             binding.ScrollView.smoothScrollTo(
                 0,
                 binding.MarkdownPreview.top + layout.getLineTop(line),
             )
+            if (flash) flashParagraph(binding.MarkdownPreview, visibleOffset)
         }
     }
 
@@ -1793,16 +1809,24 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         removeImageMarkers(images.map { it.localName })
     }
 
-    /** Crops each image one after the other, then inserts those not cancelled at the cursor. */
-    override fun insertInlineImages(images: List<FileAttachment>) {
-        if (images.isEmpty()) return
-        // Opening the menu ends Markdown editing, insert where its cursor was. Without one, append.
+    /**
+     * Where the user last edited the text, `null` if nowhere, and whether the cursor is there now.
+     */
+    private fun insertionCursor(): Pair<Int?, Boolean> {
         val atCursor =
             !isMarkdown ||
                 editingMarkdown ||
                 (notallyModel.isEditingSource && binding.EnterBody.isFocused)
         val cursor =
             if (atCursor) binding.EnterBody.selectionEnd.takeIf { it >= 0 } else lastSourceCursor
+        return cursor to atCursor
+    }
+
+    /** Crops each image one after the other, then inserts those not cancelled at the cursor. */
+    override fun insertInlineImages(images: List<FileAttachment>) {
+        if (images.isEmpty()) return
+        // Opening the menu ends Markdown editing, insert where its cursor was. Without one, append.
+        val (cursor, atCursor) = insertionCursor()
         val markers = ArrayList<String>()
         val cancelled = ArrayList<FileAttachment>()
         fun next(index: Int) {
@@ -1831,9 +1855,43 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     private fun insertMarkers(markers: List<String>, cursor: Int?, atCursor: Boolean) {
         val text = binding.EnterBody.text ?: return
         val (position, insertion) = InlineImages.insertion(text, cursor, markers)
-        text.insert(position, insertion)
+        insertSource(position, insertion, atCursor)
+    }
+
+    private fun insertSource(position: Int, insertion: String, moveCursor: Boolean) {
+        binding.EnterBody.text?.insert(position, insertion) ?: return
         lastSourceCursor = position + insertion.length
-        if (atCursor) binding.EnterBody.setSelection(position + insertion.length)
+        if (moveCursor) binding.EnterBody.setSelection(position + insertion.length)
+    }
+
+    override fun insertMarkdownLink(text: String, url: String) {
+        val source = binding.EnterBody.text ?: return
+        val (cursor, atCursor) = insertionCursor()
+        val (position, insertion) = markdownLinkInsertion(source, cursor, text, url)
+        insertSource(position, insertion, atCursor)
+    }
+
+    override fun chooseLinkedChapter() {
+        val source = notallyModel.body.toString()
+        lifecycleScope.launch {
+            // Those of the preview can be older than the text being edited
+            val headings =
+                withContext(Dispatchers.Default) { renderMarkdown(source).markdownHeadings() }
+            if (headings.isEmpty()) {
+                showToast(R.string.no_chapters)
+                return@launch
+            }
+            val topLevel = headings.minOf { it.level }
+            val labels = headings.map { "\u2003".repeat(it.level - topLevel) + it.title }
+            val links = headings.chapterLinks()
+            MaterialAlertDialogBuilder(this@EditNoteActivity)
+                .setTitle(R.string.link_chapter)
+                .setItems(labels.toTypedArray()) { _, index ->
+                    insertMarkdownLink(headings[index].title, links[index])
+                }
+                .setCancelButton()
+                .show()
+        }
     }
 
     private fun setupEditor() {
@@ -2000,6 +2058,10 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
      */
     private fun showLinkDialog(span: URLSpan, text: CharSequence?, fromPreview: Boolean) {
         val isNoteLink = span.url.isNoteUrl()
+        if (fromPreview && (isNoteLink || span.url.isChapterLink())) {
+            if (isNoteLink) openLinkedNote(span.url) else showLinkedChapter(span.url)
+            return
+        }
         // Detected plain text URLs are no span of the text and cannot be edited or removed
         val spanInText = (text as? Spanned)?.getSpanStart(span)?.let { it >= 0 } == true
         val editable = canEdit && !fromPreview && spanInText
@@ -2050,7 +2112,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     private fun openLink(span: URLSpan) {
         span.url?.let {
             if (it.isNoteUrl()) {
-                span.navigateToNote()
+                openLinkedNote(it)
             } else {
                 openLink(span.url)
             }
@@ -2083,8 +2145,19 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         }
     }
 
-    private fun URLSpan.navigateToNote() {
-        openNote(this.url.getNoteIdFromUrl(), this.url.getNoteTypeFromUrl())
+    private fun openLinkedNote(url: String) {
+        val id = url.getNoteIdFromUrl()
+        lifecycleScope.launch {
+            val dao = NotallyDatabase.getDatabase(application).value?.getBaseNoteDao()
+            val type = dao?.getType(id)
+            if (type != null) openNote(id, type) else showToast(R.string.cant_find_note)
+        }
+    }
+
+    private fun showLinkedChapter(link: String) {
+        val heading = headings.linkedBy(link)
+        if (heading != null) scrollToPreviewOffset(heading.start, flash = true)
+        else showToast(R.string.cant_find_chapter)
     }
 
     companion object {
