@@ -432,6 +432,15 @@ class SettingsFragment : Fragment() {
             }
 
             launch {
+                noteStyle.flow.collect { value ->
+                    binding.NoteStyle.setup(noteStyle, value, requireContext()) { newValue ->
+                        model.savePreference(noteStyle, newValue)
+                        WidgetProvider.sendBroadcastAll(requireContext())
+                    }
+                }
+            }
+
+            launch {
                 markdownBlankLineHeight.flow.collect { value ->
                     binding.MarkdownBlankLineHeight.setup(
                         markdownBlankLineHeight,

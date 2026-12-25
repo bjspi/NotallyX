@@ -7,6 +7,7 @@ import android.text.Editable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
 import android.text.style.LeadingMarginSpan
 import android.text.style.QuoteSpan
 import android.text.style.RelativeSizeSpan
@@ -42,7 +43,7 @@ import org.commonmark.renderer.html.CoreHtmlNodeRenderer
 import org.commonmark.renderer.html.HtmlNodeRendererContext
 import org.commonmark.renderer.html.HtmlRenderer
 
-private val markdownExtensions = listOf(StrikethroughExtension.create())
+internal val markdownExtensions = listOf(StrikethroughExtension.create())
 private val markdownParser =
     Parser.builder()
         .extensions(markdownExtensions)
@@ -60,14 +61,19 @@ private val markdownRenderer =
 private const val LIST_INDENT_TAG = "notallylist"
 private const val QUOTE_TAG = "notallyquote"
 private const val CODE_TAG = "notallycode"
+private const val CODE_BLOCK_TAG = "notallycodeblock"
+private const val RULE_TAG = "notallyrule"
 // Faint grey behind code, visible on light and dark backgrounds alike
 internal const val CODE_BACKGROUND_COLOR = 0x33888888
-private val TASK_MARKER = Regex("""^\[([ xX])]\s+""")
+internal val TASK_MARKER = Regex("""^\[([ xX])]\s+""")
 private const val BLANK_LINE_TAG = "notallyblank"
 private const val HEADING_TAG = "notallyheading"
 private const val SOURCE_TAG = "notallysource"
-// Neutral half-transparent grey that reads as a subtle accent on light and dark backgrounds
-private const val QUOTE_STRIPE_COLOR = 0x80888888.toInt()
+
+// Android draws leading margins one after the other by priority, so those of outer blocks come
+// first
+private const val OUTER_QUOTE_PRIORITY = 200
+private const val HEADING_PRIORITY = 100
 
 /**
  * Marks where a block of the Markdown source starts in the rendered note, so that a position in the
@@ -99,23 +105,25 @@ const val MAX_TOC_DEPTH = 6
 
 data class MarkdownTocEntry(val heading: MarkdownHeading, val number: String, val indent: Int)
 
-internal fun MarkdownTocEntry.prefix(context: Context): CharSequence =
+internal fun MarkdownTocEntry.prefix(context: Context, look: MarkdownLook): CharSequence =
     SpannableStringBuilder(context.getString(R.string.table_of_contents_entry, number, "")).apply {
-        styleHeading(heading.level, 0, length)
+        styleHeading(heading.level, 0, length, look)
     }
 
-private fun Editable.styleHeading(level: Int, start: Int, end: Int) {
-    val size =
-        when (level) {
-            1 -> 1.85f
-            2 -> 1.35f
-            3 -> 1.2f
-            4 -> 1.1f
-            5 -> 1.05f
-            else -> 1f
-        }
-    setSpan(RelativeSizeSpan(size), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-    setSpan(StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+private fun Editable.styleHeading(level: Int, start: Int, end: Int, look: MarkdownLook) {
+    val spans =
+        listOfNotNull(
+            RelativeSizeSpan(look.style.headingSize(level)),
+            StyleSpan(Typeface.BOLD),
+            look.headingColor?.let(::ForegroundColorSpan),
+        )
+    spans.forEach { setSpan(it, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+    val font =
+        if (look.drawn) look.headingFont?.let(::FontSpan)
+        else look.style.widgetHeadingFont?.let(::TypefaceSpan)
+    // Code in a heading keeps its own font, which is applied later
+    if (font != null)
+        setSpan(font, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE or Spanned.SPAN_PRIORITY)
 }
 
 /** Depth is relative to the shallowest heading, so a note can start at ## or deeper. */
@@ -137,8 +145,11 @@ fun List<MarkdownHeading>.tableOfContents(depth: Int): List<MarkdownTocEntry> {
 }
 
 /** @param blankLineScale height of blank Markdown lines relative to a regular text line */
-internal fun BaseNote.renderedBody(blankLineScale: Float = 1f): CharSequence =
-    if (format == NoteFormat.MARKDOWN) renderMarkdown(body, blankLineScale)
+internal fun BaseNote.renderedBody(
+    blankLineScale: Float = 1f,
+    look: MarkdownLook = MarkdownLook(),
+): CharSequence =
+    if (format == NoteFormat.MARKDOWN) renderMarkdown(body, blankLineScale, look = look)
     else body.applySpans(spans)
 
 /**
@@ -149,12 +160,16 @@ internal fun renderMarkdown(
     body: String,
     blankLineScale: Float = 1f,
     leadingBlankLines: Boolean = false,
+    look: MarkdownLook = MarkdownLook(),
 ): CharSequence {
     val html = markdownRenderer.render(markdownParser.parse(body))
     var itemStart = 0
+    var ruleStart = 0
+    val drawnSpans = mutableListOf<DrawnSpan>()
     val quoteStarts = ArrayDeque<Int>()
     val codeStarts = ArrayDeque<Int>()
     val codeRanges = mutableListOf<IntRange>()
+    val inlineCode = mutableListOf<IntRange>()
     val headingStarts = ArrayDeque<Int>()
     val rendered =
         HtmlCompat.fromHtml(html, HtmlCompat.FROM_HTML_MODE_COMPACT, null) { opening, tag, text, _
@@ -176,7 +191,16 @@ internal fun renderMarkdown(
                     if (!opening && blankLineScale > 0f) text.appendBlankLine(blankLineScale)
                     return@fromHtml
                 }
-                CODE_TAG -> {
+                RULE_TAG -> {
+                    if (opening) {
+                        ruleStart = text.length
+                    } else {
+                        drawnSpans.add(DrawnSpan(MarkdownRuleSpan(), ruleStart, text.length))
+                    }
+                    return@fromHtml
+                }
+                CODE_TAG,
+                CODE_BLOCK_TAG -> {
                     if (opening) {
                         codeStarts.addLast(text.length)
                     } else {
@@ -189,12 +213,18 @@ internal fun renderMarkdown(
                                 text.length,
                                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
                             )
-                            text.setSpan(
-                                BackgroundColorSpan(CODE_BACKGROUND_COLOR),
-                                start,
-                                text.length,
-                                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-                            )
+                            when {
+                                !look.drawn ->
+                                    text.setSpan(
+                                        BackgroundColorSpan(CODE_BACKGROUND_COLOR),
+                                        start,
+                                        text.length,
+                                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                                    )
+                                tag == CODE_BLOCK_TAG ->
+                                    drawnSpans.add(DrawnSpan(codeBox(look), start, text.length))
+                                else -> inlineCode.add(start until text.length)
+                            }
                         }
                     }
                     return@fromHtml
@@ -204,7 +234,20 @@ internal fun renderMarkdown(
                         quoteStarts.addLast(text.length)
                     } else {
                         val start = quoteStarts.removeLastOrNull() ?: return@fromHtml
-                        if (text.length > start) text.setQuoteSpans(start, text.length)
+                        var end = text.length
+                        while (end > start && text[end - 1] == '\n') end--
+                        if (end > start) {
+                            text.setSpan(
+                                StyleSpan(Typeface.ITALIC),
+                                start,
+                                end,
+                                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                            )
+                            val priority = OUTER_QUOTE_PRIORITY - quoteStarts.size
+                            if (look.drawn)
+                                drawnSpans.add(DrawnSpan(quoteBox(look), start, end, priority))
+                            else text.setQuoteStripe(start, text.length, look)
+                        }
                     }
                     return@fromHtml
                 }
@@ -220,7 +263,10 @@ internal fun renderMarkdown(
                     while (start < end && text[start] == '\n') start++
                     while (end > start && text[end - 1] == '\n') end--
                     if (end > start) {
-                        text.styleHeading(level, start, end)
+                        text.styleHeading(level, start, end, look)
+                        drawnSpans.add(
+                            DrawnSpan(HeadingSpan(level, look), start, end, HEADING_PRIORITY)
+                        )
                         text.setSpan(
                             MarkdownHeadingSpan(level),
                             start,
@@ -243,9 +289,26 @@ internal fun renderMarkdown(
                     text.length,
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
                 )
+                val markerEnd = text.indexOf(' ', itemStart)
+                val accent = look.accent
+                if (accent != null && markerEnd > itemStart) {
+                    text.setSpan(
+                        ForegroundColorSpan(accent),
+                        itemStart,
+                        markerEnd,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                    )
+                }
             }
         }
-    val text = SpannableStringBuilder(rendered).apply { linkBareUrls(codeRanges) }.trimEnd('\n')
+    val text =
+        SpannableStringBuilder(rendered)
+            .apply {
+                linkBareUrls(codeRanges)
+                if (look.drawn) setDrawnSpans(drawnSpans)
+                inlineCode.forEach { setInlineCodeBox(it.first, it.last + 1) }
+            }
+            .trimEnd('\n')
     if (!leadingBlankLines || blankLineScale <= 0f || text.isEmpty()) return text
     // HtmlCompat drops line breaks at the start
     val blankLines = body.lineSequence().takeWhile { it.isBlank() }.count()
@@ -429,12 +492,12 @@ private class MarkdownHtmlRenderer(context: HtmlNodeRendererContext) :
 
     private fun codeBlock(text: String) {
         writer.tag("div")
-        writer.tag(CODE_TAG)
+        writer.tag(CODE_BLOCK_TAG)
         text.removeSuffix("\n").split('\n').forEachIndexed { index, line ->
             if (index > 0) writer.raw("<br />")
             writer.text(line.replace("\t", "    ").replace(' ', '\u00a0'))
         }
-        writer.tag("/$CODE_TAG")
+        writer.tag("/$CODE_BLOCK_TAG")
         writer.tag("/div")
     }
 
@@ -459,7 +522,7 @@ private class MarkdownHtmlRenderer(context: HtmlNodeRendererContext) :
     }
 
     override fun visit(breakNode: ThematicBreak) {
-        writer.raw("<div>────</div>")
+        writer.raw("<div><$RULE_TAG>────</$RULE_TAG></div>")
     }
 
     override fun visit(list: OrderedList) = renderList(list, list.markerStartNumber ?: 1)
@@ -505,15 +568,27 @@ private class MarkdownHtmlRenderer(context: HtmlNodeRendererContext) :
     }
 }
 
-/** Marks a quote with a thin muted stripe and italic text; all spans also render in widgets. */
-private fun Editable.setQuoteSpans(start: Int, end: Int) {
+/** Marks a quote with a thin stripe that also renders in widgets. */
+private fun Editable.setQuoteStripe(start: Int, end: Int, look: MarkdownLook) {
     // Insets the stripe from the edge so it sits close to the text. Set first: Android draws
     // leading margins in span order, each after the previous ones.
     setSpan(LeadingMarginSpan.Standard(6.dp), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    val color = look.accent ?: QUOTE_STRIPE_COLOR
     val stripe =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            QuoteSpan(QUOTE_STRIPE_COLOR, 3.dp, 6.dp)
-        } else QuoteSpan(QUOTE_STRIPE_COLOR)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) QuoteSpan(color, 3.dp, 6.dp)
+        else QuoteSpan(color)
     setSpan(stripe, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-    setSpan(StyleSpan(Typeface.ITALIC), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+}
+
+/** A span for [MarkdownLook.drawn], higher priorities come first. */
+private class DrawnSpan(val span: Any, val start: Int, val end: Int, val priority: Int = 0)
+
+/**
+ * Only for the finished text: HtmlCompat stretches all spans of paragraphs to whole lines, without
+ * their priority.
+ */
+private fun Editable.setDrawnSpans(spans: List<DrawnSpan>) = spans.forEach {
+    val priority = it.priority.coerceAtLeast(0) shl Spanned.SPAN_PRIORITY_SHIFT
+    if (it.end > it.start)
+        setSpan(it.span, it.start, it.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE or priority)
 }

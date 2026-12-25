@@ -52,6 +52,10 @@
             layout="@layout/preference" />
 
         <include
+            android:id="@+id/NoteStyle"
+            layout="@layout/preference" />
+
+        <include
             android:id="@+id/MarkdownBlankLineHeight"
             layout="@layout/preference_seekbar" />
 

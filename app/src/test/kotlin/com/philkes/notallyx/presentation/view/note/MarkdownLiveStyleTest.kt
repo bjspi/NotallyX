@@ -5,6 +5,7 @@ import android.text.SpannableStringBuilder
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.style.ReplacementSpan
+import com.philkes.notallyx.presentation.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -77,6 +78,58 @@ class MarkdownLiveStyleTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun everyStyleHasTheSameLineHeightsInThePreview() {
+        // Without quotes, see above
+        val source = "# A\nText\n\n# B\nText\n\n---\n\n### C\n**Text**\n\nEnde"
+        for (style in NoteStyle.entries) {
+            val look = MarkdownLook(style, 0xFF336699.toInt(), drawn = true)
+            val preview = lineHeights(renderMarkdown(source, 0.5f, look = look))
+            assertEquals("$style", preview, lineHeights(edited(source, look)))
+            // Widgets have another font there
+            if (style.widgetHeadingFont != null) continue
+            // Apart from the text above it, but not from the top of the note
+            val plain = lineHeights(renderMarkdown(source, 0.5f, look = look.copy(drawn = false)))
+            val decoration = style.decoration(1)
+            val above = if (decoration == HeadingDecoration.BAR) style.headingSpace(1) else 0
+            val below = decoration.spaceBelow.dp
+            assertEquals("$style", plain[0] + above + below, preview[0])
+            assertEquals("$style", plain[3] + style.headingSpace(1) + below, preview[3])
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun wrappedHeadingsKeepTheirLinesTogether() {
+        val title = "Eine lange Überschrift die mehrmals umbricht"
+        val source = "Text\n\n# $title\nText\n\n### $title $title\nText"
+        for (style in NoteStyle.entries) {
+            val look = MarkdownLook(style, 0xFF336699.toInt(), drawn = true)
+            for (text in listOf(renderMarkdown(source, 0.5f, look = look), edited(source, look))) {
+                val layout = layout(text, 500, style.lineSpacing)
+                val starts = listOf(1 to text.indexOf(title), 3 to text.indexOf("$title $title"))
+                for ((level, start) in starts) {
+                    val first = layout.getLineForOffset(start)
+                    val last = layout.getLineForOffset(text.indexOf('\n', start) - 1)
+                    assertTrue("$style", last > first)
+                    val expected = 40 * style.headingSize(level) * HEADING_LINE_HEIGHT
+                    for (line in first until last) {
+                        val distance =
+                            layout.getLineBaseline(line + 1) - layout.getLineBaseline(line)
+                        assertEquals("$style $level", expected, distance.toFloat(), 2f)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun edited(source: String, look: MarkdownLook): CharSequence =
+        SpannableStringBuilder(source).also {
+            val end = source.length
+            applyMarkdownLiveStyle(it, markdownLiveRanges(source), end, end, 0.5f, look = look)
+        }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun listItemsWrapLikeInThePreview() {
         val words = "ein langer Punkt mit vielen Worten der mehrmals umbricht "
         val source =
@@ -105,7 +158,7 @@ class MarkdownLiveStyleTest {
         return (0 until layout.lineCount).map { layout.getLineBottom(it) - layout.getLineTop(it) }
     }
 
-    private fun layout(text: CharSequence, width: Int): StaticLayout {
+    private fun layout(text: CharSequence, width: Int, spacing: Float = 1f): StaticLayout {
         val paint =
             TextPaint().apply {
                 textSize = 40f
@@ -113,6 +166,7 @@ class MarkdownLiveStyleTest {
             }
         return StaticLayout.Builder.obtain(text, 0, text.length, paint, width)
             .setUseLineSpacingFromFallbacks(true)
+            .setLineSpacing(0f, spacing)
             .build()
     }
 

@@ -8,8 +8,10 @@ import android.os.Parcel
 import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.style.LineHeightSpan
 import android.text.style.StyleSpan
 import android.util.TypedValue
+import android.view.ContextThemeWrapper
 import android.view.View
 import android.view.ViewGroup
 import android.widget.RemoteViews
@@ -25,7 +27,11 @@ import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.data.model.getNoteIdFromUrl
 import com.philkes.notallyx.data.model.getNoteTypeFromUrl
 import com.philkes.notallyx.data.model.isNoteUrl
+import com.philkes.notallyx.presentation.view.note.HEADING_LINE_HEIGHT
 import com.philkes.notallyx.presentation.view.note.InlineImages
+import com.philkes.notallyx.presentation.view.note.MarkdownHeadingSpan
+import com.philkes.notallyx.presentation.view.note.MarkdownLook
+import com.philkes.notallyx.presentation.view.note.NoteStyle
 import com.philkes.notallyx.presentation.view.note.prefix
 import com.philkes.notallyx.presentation.view.note.renderedBody
 import com.philkes.notallyx.presentation.viewmodel.preference.NotallyXPreferences
@@ -39,6 +45,7 @@ import com.philkes.notallyx.presentation.widget.WidgetProvider.Companion.getWidg
 import com.philkes.notallyx.presentation.widget.WidgetProvider.Companion.getWidgetOpenLinkIntent
 import com.philkes.notallyx.presentation.widget.WidgetProvider.Companion.getWidgetOpenNoteIntent
 import com.philkes.notallyx.presentation.widget.WidgetProvider.Companion.getWidgetShowSectionIntent
+import kotlin.math.roundToInt
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
@@ -54,6 +61,7 @@ class WidgetFactory(
     private var rows = emptyList<Int>()
     /** Rows of a text note, see [widgetNoteRows]. */
     private var noteRows = emptyList<WidgetNoteRow>()
+    private var look = MarkdownLook()
     private val preferences: NotallyXPreferences by inject()
 
     override fun onCreate() {}
@@ -86,6 +94,13 @@ class WidgetFactory(
                 ?.takeIf { it.type == Type.LIST }
                 ?.let { WidgetListEdits.displayRows(it.items, preferences.listItemSorting.value) }
                 ?: emptyList()
+        look =
+            if (note?.format == NoteFormat.MARKDOWN) {
+                val (background, _) = app.extractWidgetColors(note.color, preferences)
+                // The application itself has no theme
+                val themed = ContextThemeWrapper(app, R.style.AppTheme)
+                preferences.getNoteStyle(note.id).look(themed, background, drawn = false)
+            } else MarkdownLook()
         noteRows =
             note
                 ?.takeIf { it.type == Type.NOTE && it.body.isNotEmpty() }
@@ -95,7 +110,7 @@ class WidgetFactory(
                             preferences.getMarkdownTocDepth(note.id)
                         else 0
                     widgetNoteRows(
-                        note.renderedBody(preferences.markdownBlankLineScale),
+                        note.renderedBody(preferences.markdownBlankLineScale, look),
                         tocDepth,
                         section,
                         if (note.format == NoteFormat.MARKDOWN && preferences.chaptersEnabled(id))
@@ -166,8 +181,9 @@ class WidgetFactory(
     }
 
     private fun getNoteView(note: BaseNote, position: Int): RemoteViews {
-        return RemoteViews(app.packageName, R.layout.widget_note).apply {
-            val bodyTextSize = preferences.textSizeNoteEditor.value.displayBodySize
+        return RemoteViews(app.packageName, look.style.widgetLayout).apply {
+            val bodyTextSize =
+                preferences.textSizeNoteEditor.value.displayBodySize * look.style.widgetTextScale
             setTextViewTextSize(R.id.Note, TypedValue.COMPLEX_UNIT_SP, bodyTextSize)
             val (_, controlsColor) = app.extractWidgetColors(note.color, preferences)
             setTextColor(R.id.Note, controlsColor)
@@ -200,6 +216,11 @@ class WidgetFactory(
                     ),
                 )
             }
+            val headingLevel =
+                ((row as? WidgetNoteRow.Text)?.text as? Spanned)
+                    ?.run { getSpans(0, length, MarkdownHeadingSpan::class.java) }
+                    ?.firstOrNull()
+                    ?.level
             val next = noteRows.getOrNull(position + 1)
             var indent = 0
             when (row) {
@@ -237,9 +258,14 @@ class WidgetFactory(
                 }
                 is WidgetNoteRow.Text -> {
                     val text =
-                        row.entry?.let { SpannableStringBuilder(it.prefix(app)).append(row.text) }
-                            ?: row.text
-                    setTextViewText(R.id.Note, text)
+                        row.entry?.let {
+                            SpannableStringBuilder(it.prefix(app, look)).append(row.text)
+                        } ?: row.text
+                    setTextViewText(
+                        R.id.Note,
+                        if (headingLevel == null) text
+                        else keepLinesTogether(text, headingLevel, bodyTextSize),
+                    )
                     val link = row.links.singleOrNull()
                     setOnClickFillInIntent(
                         R.id.LinearLayout,
@@ -265,7 +291,13 @@ class WidgetFactory(
                     isTocRow -> 2.dp
                     else -> 0
                 }
-            setViewPadding(R.id.LinearLayout, 16.dp, if (position == 0) 4.dp else 0, 16.dp, 0)
+            val top =
+                when {
+                    position == 0 -> 4.dp
+                    headingLevel != null -> look.style.headingSpace(headingLevel)
+                    else -> 0
+                }
+            setViewPadding(R.id.LinearLayout, 16.dp, top, 16.dp, 0)
             setViewPadding(R.id.Note, indent, if (collapsed == null) 0 else 4.dp, 0, bottom)
         }
     }
@@ -291,6 +323,26 @@ class WidgetFactory(
             setOnClickFillInIntent(
                 R.id.ImageRow,
                 getWidgetOpenNoteIntent(note.type, note.id, row.start),
+            )
+        }
+    }
+
+    /** The lines of a wrapped heading, which need less space between them than the text. */
+    private fun keepLinesTogether(text: CharSequence, level: Int, textSizeSp: Float): CharSequence {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return text
+        val textSize =
+            TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_SP,
+                textSizeSp * look.style.headingSize(level),
+                app.resources.displayMetrics,
+            )
+        val height = textSize * HEADING_LINE_HEIGHT / look.style.widgetLineSpacing
+        return SpannableString(text).apply {
+            setSpan(
+                LineHeightSpan.Standard(height.roundToInt()),
+                0,
+                length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
             )
         }
     }
@@ -393,7 +445,8 @@ class WidgetFactory(
         setInt(viewId, "setColorFilter", color)
     }
 
-    override fun getViewTypeCount() = 5
+    /** Every layout a row can have, the launcher keeps them when the shown note changes. */
+    override fun getViewTypeCount() = 4 + NoteStyle.entries.distinctBy { it.widgetLayout }.size
 
     override fun hasStableIds(): Boolean {
         return false

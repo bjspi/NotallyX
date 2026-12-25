@@ -6,7 +6,9 @@ import android.graphics.Typeface
 import android.os.Parcel
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.text.style.LeadingMarginSpan
+import android.text.style.LineHeightSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
@@ -27,6 +29,7 @@ import com.philkes.notallyx.data.imports.google.GoogleKeepImporterTest.Companion
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.NoteFormat
 import com.philkes.notallyx.data.model.SpanRepresentation
+import com.philkes.notallyx.presentation.view.note.NoteStyle
 import com.philkes.notallyx.test.app
 import com.philkes.notallyx.test.database
 import com.philkes.notallyx.test.preferences
@@ -40,6 +43,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
@@ -300,6 +304,48 @@ class WidgetNoteFormattingTest {
         }
     }
 
+    @Test
+    fun noteStylesReachTheWidgetWithoutTheirDrawnSpans() {
+        RuntimeEnvironment.setQualifiers("w800dp-h560dp")
+        val activity = hostActivity()
+        val note =
+            createBaseNote(
+                    body =
+                        "Text and **bold**\n# Title with several words\n> Quote\n\n---\n\n```\ncode\n```"
+                )
+                .copy(format = NoteFormat.MARKDOWN)
+        val root = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        val colored = listOf(NoteStyle.MODERN, NoteStyle.TERMINAL)
+        for ((index, style) in NoteStyle.entries.withIndex()) {
+            val widget = render(activity, note, style = style)
+            val row = widget.getChildAt(1)
+            val title = row.findViewById<TextView>(R.id.Note)
+            assertEquals(style.widgetLineSpacing, title.lineSpacingMultiplier)
+            assertEquals(style == NoteStyle.BOOK, title.typeface == Typeface.SERIF)
+            assertEquals(style.headingSpace(1), row.paddingTop)
+            assertEquals(
+                "Text and bold\nTitle with several words\nQuote\n\n────\n\ncode",
+                widget.body().toString(),
+            )
+            val colors = widget.body().run { getSpans(0, length, ForegroundColorSpan::class.java) }
+            assertEquals(if (style in colored) 1 else 0, colors.size)
+            assertEquals(
+                1,
+                (title.text as Spanned)
+                    .run { getSpans(0, length, LineHeightSpan::class.java) }
+                    .size,
+            )
+            if (index % 3 == 0) root.addView(LinearLayout(activity))
+            (root.children.last() as LinearLayout).addView(
+                widget,
+                LinearLayout.LayoutParams(200, 280),
+            )
+        }
+        activity.setContentView(root)
+        ShadowLooper.idleMainLooper()
+        root.captureRoboImage("WidgetNoteFormattingTest/styles.png")
+    }
+
     private fun headingSize(body: Spanned, heading: String): Float {
         val start = body.indexOf(heading)
         return body
@@ -333,9 +379,15 @@ class WidgetNoteFormattingTest {
             }
         }
 
-    private fun render(activity: Activity, note: BaseNote, folded: Set<Int>? = null): LinearLayout {
+    private fun render(
+        activity: Activity,
+        note: BaseNote,
+        folded: Set<Int>? = null,
+        style: NoteStyle = NoteStyle.STANDARD,
+    ): LinearLayout {
         val id = runBlocking { database.getBaseNoteDao().insert(note) }
         try {
+            preferences.setNoteStyle(id, style)
             if (folded == null) preferences.setMarkdownTocDepth(id, 0)
             if (folded != null) {
                 preferences.setChapterOptions(id, true, false)
@@ -351,6 +403,7 @@ class WidgetNoteFormattingTest {
         } finally {
             if (folded != null) preferences.setChapterOptions(id, false, false)
             preferences.resetMarkdownNavigation(listOf(id))
+            preferences.setNoteStyle(id, NoteStyle.STANDARD)
             runBlocking { database.getBaseNoteDao().delete(id) }
         }
     }

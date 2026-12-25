@@ -25,4 +25,13 @@ class FullHeightCursorDrawableTest {
         cursor.setBounds(0, 100, 4, 170)
         assertEquals(Rect(0, 100, 4, 170), cursor.bounds)
     }
+
+    @Test
+    fun leavesOutTheSpaceAboveAHeading() {
+        val cursor = FullHeightCursorDrawable(ColorDrawable(), spaceAbove = { 16 }) { 40 }
+
+        cursor.setBounds(0, 100, 4, 176)
+
+        assertEquals(Rect(0, 116, 4, 176), cursor.bounds)
+    }
 }

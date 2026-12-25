@@ -26,6 +26,7 @@ import com.philkes.notallyx.presentation.removeSelectionFromSpans
 import com.philkes.notallyx.presentation.setCancelButton
 import com.philkes.notallyx.presentation.showAndFocus
 import com.philkes.notallyx.presentation.view.misc.highlightableview.HighlightableEditText
+import com.philkes.notallyx.presentation.view.note.HeadingSpan
 import com.philkes.notallyx.utils.changehistory.ChangeHistory
 import com.philkes.notallyx.utils.changehistory.EditTextState
 import com.philkes.notallyx.utils.changehistory.EditTextWithHistoryChange
@@ -49,9 +50,22 @@ class StylableEditTextWithHistory(context: Context, attrs: AttributeSet) :
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             textCursorDrawable?.let { cursor ->
                 setTextCursorDrawable(
-                    FullHeightCursorDrawable(cursor) { paint.getFontMetricsInt(null) }
+                    FullHeightCursorDrawable(cursor, ::spaceAboveCursorLine) {
+                        paint.getFontMetricsInt(null)
+                    }
                 )
             }
+        }
+    }
+
+    private fun spaceAboveCursorLine(): Int {
+        val layout = layout ?: return 0
+        val text = layout.text as? Spanned ?: return 0
+        val line = layout.getLineForOffset(selectionEnd.coerceIn(0, text.length))
+        val start = layout.getLineStart(line)
+        val end = layout.getLineEnd(line)
+        return text.getSpans(start, end, HeadingSpan::class.java).sumOf {
+            it.above(text, start, end)
         }
     }
 

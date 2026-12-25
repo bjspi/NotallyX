@@ -9,9 +9,14 @@
 - Home-screen widget opens links: tapping a line with a single link opens it
 - Plain-text URLs starting with `http://`, `https://` or `www.` become links in Markdown previews
 - URLs typed into rich-text notes become links after a space or line break, like pasted URLs
+- Styles for Markdown notes: **Standard**, **Compact**, **Book**, **Modern**, **Magazine** and **Terminal** set the font, spacing, headings and colors. Choose one for a single note in its menu, or for all notes in the settings
+- Quotes, code blocks and inline code in opened Markdown notes have a rounded background, and horizontal rules span the whole width
+- Chapters of Markdown notes can be folded in exported HTML files
+- The paragraph tapped in a home-screen widget is highlighted for a moment in the opened note
 
 ### Fixed Bugs
 
+- Less space between the lines of long Markdown headings
 - Links in the Markdown preview could only be opened in read-only mode; in edit mode a tap opened the source instead
 - URLs typed earlier without a link could not be tapped in read-only rich-text notes
 - Notes in the grid overview jumped between columns while scrolling, because Markdown previews changed their height after appearing

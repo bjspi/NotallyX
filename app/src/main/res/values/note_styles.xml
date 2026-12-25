@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="note_style">Style</string>
+    <string name="note_style_action">Style: %1$s</string>
+    <string name="note_style_default">Style of Markdown notes</string>
+    <string name="note_style_standard">Standard</string>
+    <string name="note_style_book">Book</string>
+    <string name="note_style_modern">Modern</string>
+    <string name="note_style_compact">Compact</string>
+    <string name="note_style_magazine">Magazine</string>
+    <string name="note_style_terminal">Terminal</string>
+</resources>

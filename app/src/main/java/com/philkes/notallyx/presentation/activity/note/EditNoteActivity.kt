@@ -71,6 +71,7 @@ import com.philkes.notallyx.presentation.view.misc.highlightableview.HighlightSp
 import com.philkes.notallyx.presentation.view.note.ChapterArrowSpan
 import com.philkes.notallyx.presentation.view.note.ChapterPreview
 import com.philkes.notallyx.presentation.view.note.CropImageView
+import com.philkes.notallyx.presentation.view.note.FontSpan
 import com.philkes.notallyx.presentation.view.note.InlineImage
 import com.philkes.notallyx.presentation.view.note.InlineImageSpan
 import com.philkes.notallyx.presentation.view.note.InlineImages
@@ -80,8 +81,10 @@ import com.philkes.notallyx.presentation.view.note.LiveRange
 import com.philkes.notallyx.presentation.view.note.MAX_TOC_DEPTH
 import com.philkes.notallyx.presentation.view.note.MarkdownChapter
 import com.philkes.notallyx.presentation.view.note.MarkdownHeading
+import com.philkes.notallyx.presentation.view.note.MarkdownLook
 import com.philkes.notallyx.presentation.view.note.MarkdownTocEntry
 import com.philkes.notallyx.presentation.view.note.NoteLinesDrawable
+import com.philkes.notallyx.presentation.view.note.NoteStyle
 import com.philkes.notallyx.presentation.view.note.ParagraphHighlight
 import com.philkes.notallyx.presentation.view.note.StickyHeading
 import com.philkes.notallyx.presentation.view.note.TextFormattingAdapter
@@ -163,14 +166,66 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
     private val canFormatText: Boolean
         get() = canEdit && notallyModel.format == NoteFormat.TEXT
 
-    private val chapterMargin by lazy { binding.MarkdownPreview.paddingStart }
+    /** What the preview was rendered with. */
+    private var markdownPreviewLook = MarkdownLook()
+    private var look = MarkdownLook()
+
+    private val noteStyle: NoteStyle
+        get() = if (isMarkdown) preferences.getNoteStyle(notallyModel.id) else NoteStyle.STANDARD
+
+    private val chapterMargin: Int
+        get() = look.style.margin.dp
+
+    /** The views in the font of the note, with the font and text size they have by default. */
+    private val styledTexts by lazy {
+        binding
+            .run {
+                listOf(EnterTitle, StickyChapterTitle, TableOfContents, EnterBody, MarkdownPreview)
+            }
+            .associateWith { it.typeface to it.textSize }
+    }
+
+    /** Applies the style to everything but the text itself, which uses [look] when rendered. */
+    private fun applyNoteStyle() {
+        look = noteStyle.look(this, colorInt, drawn = true)
+        val titles = listOf(binding.EnterTitle, binding.StickyChapterTitle)
+        styledTexts.forEach { (view, default) ->
+            val (font, textSize) = default
+            val style = look.style
+            view.typeface =
+                (if (view in titles) style.titleFont(this) else style.font(this)) ?: font
+            view.setTextSize(TypedValue.COMPLEX_UNIT_PX, textSize * style.textScale)
+        }
+        binding.apply {
+            // The same for both, so switching between them does not move the text
+            for (view in listOf(EnterBody, MarkdownPreview)) {
+                view.setLineSpacing(0f, look.style.lineSpacing)
+            }
+            val margin = look.style.margin.dp
+            listOf(EnterTitle, StickyChapterTitle, Date.parent as View, LabelGroup)
+                .plus(listOf(TableOfContents, EnterBody))
+                .forEach { it.updatePaddingRelative(start = margin, end = margin) }
+            // The start depends on the chapters, see displayChapters
+            MarkdownPreview.updatePaddingRelative(end = margin)
+        }
+    }
+
+    /** Shows the note again after its style or color changed. */
+    private fun restyleNote() {
+        val previous = look
+        applyNoteStyle()
+        if (look == previous) return
+        updateMarkdownPreview()
+        scheduleLiveStyle()
+    }
+
+    override fun setColor() {
+        super.setColor()
+        // Before that, the note is not shown yet
+        if (markdownPreviewSource != null) restyleNote()
+    }
 
     override fun configureUI() {
-        // Same line height as the preview, so switching between them does not move the text
-        binding.EnterBody.setLineSpacing(
-            binding.MarkdownPreview.lineSpacingExtra,
-            binding.MarkdownPreview.lineSpacingMultiplier,
-        )
         // Input fields break lines in a simpler way, use it for both to wrap at the same words
         binding.MarkdownPreview.breakStrategy = binding.EnterBody.breakStrategy
         binding.MarkdownPreview.hyphenationFrequency = binding.EnterBody.hyphenationFrequency
@@ -727,22 +782,24 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         val from =
             TextUtils.lastIndexOf(text, '\n', (rowStart - MAX_WIDGET_TEXT).coerceAtLeast(0)) + 1
         val paint = TextPaint(body.paint)
+        paint.typeface = Typeface.create(look.style.widgetFont, Typeface.NORMAL)
         paint.textSize =
             TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_SP,
-                notallyModel.textSize.displayBodySize,
+                notallyModel.textSize.displayBodySize * look.style.widgetTextScale,
                 resources.displayMetrics,
             )
         val width = (row.width() - 2 * WIDGET_PADDING_DP.dp).coerceAtLeast(1)
         // Without the line break before the row, which would add an empty line
         val above =
             StaticLayout.Builder.obtain(text, minOf(from, rowStart - 1), rowStart - 1, paint, width)
-                .setLineSpacing(0f, WIDGET_LINE_SPACING)
+                .setLineSpacing(0f, look.style.widgetLineSpacing)
                 .build()
         return above.getLineStart(above.getLineForVertical((above.height - space).coerceAtLeast(0)))
     }
 
     private fun updateEditText() {
+        applyNoteStyle()
         binding.EnterBody.text = notallyModel.body
         setupEditor()
         updateMarkdownPreview()
@@ -789,8 +846,9 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                 binding.EnterBody.selectionEnd.coerceAtLeast(0),
                 preferences.markdownBlankLineScale,
                 titles.tableOfContents(tocDepth).associate {
-                    it.heading.start to it.prefix(this).toString()
+                    it.heading.start to it.prefix(this, look).toString()
                 },
+                look,
             )
         } else removeMarkdownLiveStyle(text)
         refreshInlineImages()
@@ -841,12 +899,69 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                 true
             },
             if (isMarkdown) {
+                Action(
+                    R.string.note_style,
+                    R.drawable.change_color,
+                    label = getString(R.string.note_style_action, getString(noteStyle.textResId)),
+                ) {
+                    chooseNoteStyle()
+                    true
+                }
+            } else null,
+            if (isMarkdown) {
                 Action(R.string.table_of_contents_settings, R.drawable.toc) {
                     chooseChapterOptions()
                     true
                 }
             } else null,
         )
+
+    private fun chooseNoteStyle() {
+        val styles = NoteStyle.entries
+        val names = styles.map { style ->
+            SpannableString(getString(style.textResId)).apply {
+                style.titleFont(this@EditNoteActivity)?.let {
+                    setSpan(FontSpan(it), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            }
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.note_style)
+            .setSingleChoiceItems(
+                names.toTypedArray<CharSequence>(),
+                styles.indexOf(noteStyle),
+            ) { dialog, selection ->
+                dialog.dismiss()
+                lifecycleScope.launch {
+                    if (!saveNewNote()) return@launch
+                    val id = notallyModel.id
+                    preferences.setNoteStyle(id, styles[selection])
+                    restyleNote()
+                    WidgetProvider.sendBroadcast(this@EditNoteActivity, longArrayOf(id))
+                }
+            }
+            .setCancelButton()
+            .show()
+    }
+
+    /**
+     * Gives a new note its ID, before a setting can be remembered for it.
+     *
+     * @return whether the note has an ID now
+     */
+    private suspend fun saveNewNote(): Boolean {
+        if (notallyModel.id != 0L) return true
+        return try {
+            saveNote()
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log("EditNoteActivity", throwable = e)
+            showToast(R.string.note_save_failed)
+            false
+        }
+    }
 
     private val tocDepth: Int
         get() = preferences.getMarkdownTocDepth(notallyModel.id)
@@ -895,18 +1010,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
 
     private fun setChapterOptions(depth: Int, folding: Boolean, floating: Boolean) {
         lifecycleScope.launch {
-            // A new note needs its ID before the setting can be remembered for it
-            if (notallyModel.id == 0L) {
-                try {
-                    saveNote()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    log("EditNoteActivity", throwable = e)
-                    showToast(R.string.note_save_failed)
-                    return@launch
-                }
-            }
+            if (!saveNewNote()) return@launch
             val id = notallyModel.id
             preferences.setMarkdownTocDepth(id, depth)
             preferences.setChapterOptions(id, folding, floating)
@@ -958,6 +1062,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                     entries,
                     foldable,
                     folded,
+                    look,
                     ::chapterArrow,
                     ::chapterToggle,
                 )
@@ -980,7 +1085,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                     LeadingMarginSpan.Standard(margin),
                     0,
                     length,
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE or (1 shl Spanned.SPAN_PRIORITY_SHIFT),
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE or Spanned.SPAN_PRIORITY,
                 )
             }
         }
@@ -1181,12 +1286,18 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
             showPreview &&
                 visibilityChanged &&
                 renderedMarkdown.isNotEmpty() &&
-                notallyModel.body.toString() != markdownPreviewSource
+                (notallyModel.body.toString() != markdownPreviewSource ||
+                    look != markdownPreviewLook)
         if (!swapLater) swapViews()
         if (showPreview) {
             val source = notallyModel.body.toString()
             val blankLineScale = preferences.markdownBlankLineScale
-            if (source == markdownPreviewSource && blankLineScale == markdownPreviewScale) {
+            val look = look
+            if (
+                source == markdownPreviewSource &&
+                    blankLineScale == markdownPreviewScale &&
+                    look == markdownPreviewLook
+            ) {
                 if (!visibilityChanged) return
                 // Unchanged source: show the cached rendering at once so the scroll position stays
                 markdownPreviewJob?.cancel()
@@ -1208,7 +1319,12 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                         val text =
                             InlineImages.render(
                                 this@EditNoteActivity,
-                                renderMarkdown(source, blankLineScale, leadingBlankLines = true),
+                                renderMarkdown(
+                                    source,
+                                    blankLineScale,
+                                    leadingBlankLines = true,
+                                    look,
+                                ),
                                 imageWidth,
                             )
                         val titles = text.markdownHeadings()
@@ -1216,6 +1332,7 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
                     }
                 markdownPreviewSource = source
                 markdownPreviewScale = blankLineScale
+                markdownPreviewLook = look
                 renderedMarkdown = rendered
                 leadingLines = rendered.takeWhile { it == '\n' }.length
                 headings = titles
@@ -1976,7 +2093,6 @@ class EditNoteActivity : EditActivity(Type.NOTE) {
         private const val CROP_PREVIEW_WIDTH = 1080
         private const val MAX_WIDGET_TEXT = 5000
         private const val WIDGET_PADDING_DP = 16
-        private const val WIDGET_LINE_SPACING = 1.1f
         private const val KEYBOARD_SETTLE_MS = 1500L
         private const val FLASH_MS = 2000L
         private const val FLASH_FADE_MS = 700L

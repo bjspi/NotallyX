@@ -17,6 +17,8 @@ import com.philkes.notallyx.data.model.BaseNote.Companion.COLOR_DEFAULT
 import com.philkes.notallyx.presentation.getQuantityStringPlain
 import com.philkes.notallyx.presentation.showToast
 import com.philkes.notallyx.presentation.view.note.InlineImages
+import com.philkes.notallyx.presentation.view.note.MARKDOWN_HTML_STYLE
+import com.philkes.notallyx.presentation.view.note.markdownToHtml
 import com.philkes.notallyx.presentation.view.note.renderedBody
 import com.philkes.notallyx.presentation.viewmodel.edit.NoteModel
 import com.philkes.notallyx.utils.decodeToBitmap
@@ -243,8 +245,12 @@ fun BaseNote.toHtml(showDateCreated: Boolean, imagesRootFolder: File?) = buildSt
 
     when (type) {
         Type.NOTE -> {
-            // Markdown notes export their rendered form, not the raw source
-            append(SpannableString(InlineImages.withoutMarkers(renderedBody())).toHtml())
+            if (format == NoteFormat.MARKDOWN) {
+                append(MARKDOWN_HTML_STYLE)
+                append("<main>")
+                append(markdownToHtml(InlineImages.withoutMarkers(body).toString()))
+                append("</main>")
+            } else append(SpannableString(InlineImages.withoutMarkers(renderedBody())).toHtml())
         }
 
         Type.LIST -> {

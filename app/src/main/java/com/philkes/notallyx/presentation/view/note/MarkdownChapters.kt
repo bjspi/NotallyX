@@ -3,11 +3,14 @@ package com.philkes.notallyx.presentation.view.note
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.text.Editable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.style.LeadingMarginSpan
 import android.text.style.ReplacementSpan
+import com.philkes.notallyx.presentation.dp
 
-/** Center the tappable arrow in the existing margin independently of heading size. */
+/** Center the tappable arrow in the margin beside the text, independently of heading size. */
 internal class ChapterArrowSpan(private val width: Int) : ReplacementSpan() {
     override fun getSize(
         paint: Paint,
@@ -29,12 +32,14 @@ internal class ChapterArrowSpan(private val width: Int) : ReplacementSpan() {
         paint: Paint,
     ) {
         val originalSize = paint.textSize
-        paint.textSize = width.toFloat()
+        paint.textSize = minOf(width, MAX_ARROW_DP.dp).toFloat()
         val left = x + (width - paint.measureText(text, start, end)) / 2
         canvas.drawText(text, start, end, left, y.toFloat(), paint)
         paint.textSize = originalSize
     }
 }
+
+private const val MAX_ARROW_DP = 18
 
 /** Offsets in the unmodified rendering. A chapter includes all its subheadings. */
 internal data class MarkdownChapter(
@@ -109,6 +114,7 @@ internal class ChapterPreview(
     entries: List<MarkdownTocEntry>,
     chapters: List<MarkdownChapter> = emptyList(),
     folded: Set<Int> = emptySet(),
+    look: MarkdownLook = MarkdownLook(),
     arrow: ((chapter: MarkdownChapter, collapsed: Boolean) -> CharSequence)? = null,
     /** Makes the number of a foldable heading fold it too, like its arrow. */
     toggle: ((chapter: MarkdownChapter, collapsed: Boolean) -> Any)? = null,
@@ -124,15 +130,17 @@ internal class ChapterPreview(
         val numbered = entries.associateBy { it.heading.start }
         val foldable = chapters.associateBy { it.start }
         var from = 0
+        val headingLines = mutableListOf<Pair<Int, Int>>()
         for (start in (numbered.keys + foldable.keys).sorted()) {
             if (start < from) continue
             text.append(rendered, from, start)
             val chapter = foldable[start]
             val collapsed = start in folded
+            val lineStart = text.length
             if (chapter != null && arrow != null) text.append(arrow(chapter, collapsed))
             numbered[start]?.let { entry ->
                 val prefixStart = text.length
-                text.append(entry.prefix(context))
+                text.append(entry.prefix(context, look))
                 if (chapter != null && toggle != null) {
                     text.setSpan(
                         toggle(chapter, collapsed),
@@ -142,7 +150,8 @@ internal class ChapterPreview(
                     )
                 }
             }
-            segments.add(Segment(start, text.length))
+            val textStart = text.length
+            segments.add(Segment(start, textStart))
             from = start
             if (chapter != null && collapsed) {
                 // The newline separates two visible chapters. At the end it would leave a blank
@@ -156,8 +165,20 @@ internal class ChapterPreview(
                 from = chapter.end
                 if (!last) segments.add(Segment(from, text.length))
             }
+            headingLines.add(textStart to lineStart)
         }
         text.append(rendered, from, rendered.length)
+        headingLines.forEach { (textStart, lineStart) -> text.stretchSpans(textStart, lineStart) }
+    }
+
+    /**
+     * Android only draws the spans at the start of a paragraph, which is now the arrow or number.
+     */
+    private fun Editable.stretchSpans(from: Int, to: Int) {
+        if (from == to) return
+        getSpans(from, minOf(from + 1, length), LeadingMarginSpan::class.java)
+            .filter { it is MarkdownLiveSpan && getSpanStart(it) == from }
+            .forEach { setSpan(it, to, getSpanEnd(it), getSpanFlags(it)) }
     }
 
     /** Whether [offset] is inside a folded chapter, so it has no visible offset. */

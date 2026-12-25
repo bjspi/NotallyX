@@ -12,6 +12,7 @@ import com.philkes.notallyx.R
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.presentation.view.note.MAX_TOC_DEPTH
+import com.philkes.notallyx.presentation.view.note.NoteStyle
 import com.philkes.notallyx.presentation.viewmodel.preference.Constants.PASSWORD_EMPTY
 import com.philkes.notallyx.utils.backup.importPreferences
 import com.philkes.notallyx.utils.getExternalBackupsDirectory
@@ -49,6 +50,28 @@ class NotallyXPreferences private constructor(private val context: ContextWrappe
     val newNotesUseMarkdown =
         BooleanPreference("widgetMarkdown", preferences, true, R.string.new_notes_use_markdown)
     val linedNotes = BooleanPreference("linedNotes", preferences, false, R.string.lined_notes)
+
+    /** The style of every Markdown note without one of its own, see [setNoteStyle]. */
+    val noteStyle =
+        createEnumPreference(
+            preferences,
+            "noteStyle",
+            NoteStyle.STANDARD,
+            R.string.note_style_default,
+        )
+
+    fun getNoteStyle(noteId: Long): NoteStyle {
+        val name = preferences.getString("noteStyle:$noteId", null)
+        return NoteStyle.entries.find { it.name == name } ?: noteStyle.value
+    }
+
+    /** A note that is set to the default style also follows later changes of it. */
+    fun setNoteStyle(noteId: Long, style: NoteStyle) {
+        preferences.edit {
+            if (style == noteStyle.value) remove("noteStyle:$noteId")
+            else putString("noteStyle:$noteId", style.name)
+        }
+    }
 
     // Notes in the legacy opt-in set already used two levels, now the default for every note.
     fun getMarkdownTocDepth(noteId: Long): Int =
@@ -437,6 +460,7 @@ class NotallyXPreferences private constructor(private val context: ContextWrappe
                 textSizeOverview,
                 newNotesUseMarkdown,
                 linedNotes,
+                noteStyle,
                 markdownBlankLineHeight,
                 dateFormatOverview,
                 timeFormatOverview,

@@ -5,11 +5,9 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Build
 import android.text.Editable
-import android.text.Layout
 import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
-import android.text.style.BackgroundColorSpan
 import android.text.style.CharacterStyle
 import android.text.style.LeadingMarginSpan
 import android.text.style.MetricAffectingSpan
@@ -33,6 +31,7 @@ import org.commonmark.node.ListItem
 import org.commonmark.node.Node
 import org.commonmark.node.Paragraph
 import org.commonmark.node.StrongEmphasis
+import org.commonmark.node.ThematicBreak
 import org.commonmark.parser.IncludeSourceSpans
 import org.commonmark.parser.Parser
 
@@ -49,6 +48,10 @@ enum class LiveKind {
     ITALIC,
     STRIKE,
     CODE,
+    /** Whole lines of code, including the fences around them. */
+    CODE_BLOCK,
+    /** A horizontal rule. */
+    RULE,
     LINK,
     QUOTE,
     /** A list marker shown as a bullet. */
@@ -61,14 +64,18 @@ enum class LiveKind {
     BLANK,
 }
 
-/** @param level heading level for [LiveKind.HEADING], nesting depth for list items and bullets */
+/** @param level heading level for [LiveKind.HEADING], nesting depth for list items and markers */
 data class LiveRange(val start: Int, val end: Int, val kind: LiveKind, val level: Int = 0) {
     /**
      * Whether this only shows while the cursor is elsewhere, as it replaces the source. A bullet
      * stays, it stands for a single character.
      */
     val replacesSource
-        get() = kind == LiveKind.HIDE || kind == LiveKind.TASK_OPEN || kind == LiveKind.TASK_DONE
+        get() =
+            kind == LiveKind.HIDE ||
+                kind == LiveKind.TASK_OPEN ||
+                kind == LiveKind.TASK_DONE ||
+                kind == LiveKind.RULE
 }
 
 private val liveParser =
@@ -210,9 +217,9 @@ fun markdownLiveRanges(source: String): List<LiveRange> {
                         val task = TASK.find(source.substring(start, lineEnd(start)))
                         when {
                             task != null && task.groupValues[1] == " " ->
-                                add(start, start + task.value.length, LiveKind.TASK_OPEN)
+                                add(start, start + task.value.length, LiveKind.TASK_OPEN, depth)
                             task != null ->
-                                add(start, start + task.value.length, LiveKind.TASK_DONE)
+                                add(start, start + task.value.length, LiveKind.TASK_DONE, depth)
                             else -> add(start, start + 1, LiveKind.BULLET, depth)
                         }
                     }
@@ -222,8 +229,12 @@ fun markdownLiveRanges(source: String): List<LiveRange> {
                 override fun visit(block: FencedCodeBlock) {
                     val start = block.start ?: return
                     val end = block.end ?: return
-                    add(start, end, LiveKind.CODE)
+                    add(start, end, LiveKind.CODE_BLOCK)
                     codeBlocks.add(start until end)
+                }
+
+                override fun visit(rule: ThematicBreak) {
+                    add(rule.start ?: return, rule.end ?: return, LiveKind.RULE)
                 }
             }
         )
@@ -238,12 +249,14 @@ fun markdownLiveRanges(source: String): List<LiveRange> {
 /** Also the blank lines of a quote. */
 private val BLANK_LINE = Regex("""^[ \t>]*\n""", RegexOption.MULTILINE)
 
+private val LIST_NUMBER = Regex("""[ \t]*\d+[.)]""")
+
 private val TASK = Regex("""^[-*+] \[([ xX])] """)
 
 /** Marks the spans of the live preview, so they can be replaced and are never saved. */
 interface MarkdownLiveSpan
 
-private class LiveHideSpan : ReplacementSpan(), MarkdownLiveSpan {
+internal open class LiveHideSpan : ReplacementSpan(), MarkdownLiveSpan {
     override fun getSize(
         paint: Paint,
         text: CharSequence?,
@@ -270,7 +283,8 @@ private class LiveHideSpan : ReplacementSpan(), MarkdownLiveSpan {
 }
 
 /** Shows [symbol] in place of the source, such as a bullet for "-". */
-private class LiveSymbolSpan(private val symbol: String) : ReplacementSpan(), MarkdownLiveSpan {
+private class LiveSymbolSpan(private val symbol: String, private val color: Int? = null) :
+    ReplacementSpan(), MarkdownLiveSpan {
     override fun getSize(
         paint: Paint,
         text: CharSequence?,
@@ -305,19 +319,29 @@ private class LiveSymbolSpan(private val symbol: String) : ReplacementSpan(), Ma
         bottom: Int,
         paint: Paint,
     ) {
+        val textColor = paint.color
+        color?.let { paint.color = it }
         canvas.drawText(symbol, x, y.toFloat(), paint)
+        paint.color = textColor
     }
 }
 
-private class LiveTypefaceSpan(private val style: Int, private val size: Float = 1f) :
-    MetricAffectingSpan(), MarkdownLiveSpan {
-    override fun updateDrawState(paint: TextPaint) = apply(paint)
+private class LiveTypefaceSpan(
+    private val style: Int,
+    private val size: Float = 1f,
+    private val color: Int? = null,
+    private val font: Typeface? = null,
+) : MetricAffectingSpan(), MarkdownLiveSpan {
+    override fun updateDrawState(paint: TextPaint) {
+        apply(paint)
+        color?.let { paint.color = it }
+    }
 
     override fun updateMeasureState(paint: TextPaint) = apply(paint)
 
     private fun apply(paint: TextPaint) {
         val current = paint.typeface ?: Typeface.DEFAULT
-        paint.typeface = Typeface.create(current, current.style or style)
+        paint.typeface = Typeface.create(font ?: current, current.style or style)
         paint.textSize *= size
     }
 }
@@ -332,8 +356,6 @@ private class LiveMonospaceSpan : MetricAffectingSpan(), MarkdownLiveSpan {
     }
 }
 
-private class LiveCodeBackgroundSpan : BackgroundColorSpan(CODE_BACKGROUND_COLOR), MarkdownLiveSpan
-
 private class LiveStrikeSpan : CharacterStyle(), MarkdownLiveSpan {
     override fun updateDrawState(paint: TextPaint) {
         paint.isStrikeThruText = true
@@ -347,63 +369,13 @@ private class LiveLinkSpan : CharacterStyle(), MarkdownLiveSpan {
     }
 }
 
-/** The quote stripe of the rendered preview: inset from the edge and close to the text. */
-// UpdateLayout: adding or removing it changes line widths, so the text has to wrap anew
-private class LiveQuoteSpan : LeadingMarginSpan, UpdateLayout, MarkdownLiveSpan {
-    override fun getLeadingMargin(first: Boolean) = QUOTE_INSET + QUOTE_STRIPE + QUOTE_GAP
-
-    override fun drawLeadingMargin(
-        canvas: Canvas,
-        paint: Paint,
-        x: Int,
-        dir: Int,
-        top: Int,
-        baseline: Int,
-        bottom: Int,
-        text: CharSequence?,
-        start: Int,
-        end: Int,
-        first: Boolean,
-        layout: Layout?,
-    ) {
-        val style = paint.style
-        val color = paint.color
-        paint.style = Paint.Style.FILL
-        paint.color = QUOTE_COLOR
-        val left = x + dir * QUOTE_INSET
-        canvas.drawRect(
-            minOf(left, left + dir * QUOTE_STRIPE).toFloat(),
-            top.toFloat(),
-            maxOf(left, left + dir * QUOTE_STRIPE).toFloat(),
-            bottom.toFloat(),
-            paint,
-        )
-        paint.style = style
-        paint.color = color
-    }
-}
-
 /**
  * The margins of a list item in the rendered preview, so that its text wraps at the same places.
  */
 private class LiveListItemSpan(depth: Int) :
     LeadingMarginSpan.Standard(depth * 16.dp, (depth + 1) * 16.dp), UpdateLayout, MarkdownLiveSpan
 
-private const val QUOTE_COLOR = 0x80888888.toInt()
-private val QUOTE_INSET = 6.dp
-private val QUOTE_STRIPE = 3.dp
-private val QUOTE_GAP = 6.dp
 private const val MIN_BLANK_LINE_SCALE = 0.25f
-
-private fun headingSize(level: Int) =
-    when (level) {
-        1 -> 1.85f
-        2 -> 1.35f
-        3 -> 1.2f
-        4 -> 1.1f
-        5 -> 1.05f
-        else -> 1f
-    }
 
 /**
  * Replaces the live preview spans of [text]. Syntax on the lines from [revealStart] to [revealEnd],
@@ -420,7 +392,15 @@ fun applyMarkdownLiveStyle(
     revealEnd: Int,
     blankLineScale: Float = 1f,
     headingNumbers: Map<Int, String> = emptyMap(),
+    look: MarkdownLook = MarkdownLook(),
 ) {
+    fun headingSpan(level: Int) =
+        LiveTypefaceSpan(
+            Typeface.BOLD,
+            look.style.headingSize(level),
+            look.headingColor,
+            look.headingFont,
+        )
     text.getSpans(0, text.length, MarkdownLiveSpan::class.java).forEach { text.removeSpan(it) }
     val source = text.toString()
     val from = source.lastIndexOf('\n', (revealStart - 1).coerceAtLeast(-1)).let { it + 1 }
@@ -439,7 +419,7 @@ fun applyMarkdownLiveStyle(
             val end = if (revealed) range.start + 1 else range.end
             text.setSpan(symbol, range.start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             text.setSpan(
-                LiveTypefaceSpan(Typeface.BOLD, headingSize(headings[range.end]?.level ?: 0)),
+                headingSpan(headings[range.end]?.level ?: 0),
                 range.start,
                 range.end,
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
@@ -447,32 +427,62 @@ fun applyMarkdownLiveStyle(
             return@forEach
         }
         if (revealed) return@forEach
+        val accent = look.accent
         val span: Any =
             when (range.kind) {
                 LiveKind.HIDE -> LiveHideSpan()
-                LiveKind.HEADING -> LiveTypefaceSpan(Typeface.BOLD, headingSize(range.level))
+                LiveKind.HEADING -> headingSpan(range.level)
                 LiveKind.BOLD -> LiveTypefaceSpan(Typeface.BOLD)
                 LiveKind.ITALIC -> LiveTypefaceSpan(Typeface.ITALIC)
                 LiveKind.STRIKE -> LiveStrikeSpan()
-                LiveKind.CODE -> LiveMonospaceSpan()
+                LiveKind.CODE,
+                LiveKind.CODE_BLOCK -> LiveMonospaceSpan()
+                LiveKind.RULE -> MarkdownRuleSpan()
                 LiveKind.LINK -> LiveLinkSpan()
-                LiveKind.QUOTE -> LiveQuoteSpan()
-                LiveKind.BULLET -> LiveSymbolSpan(if (range.level == 0) "•" else "–")
+                LiveKind.QUOTE -> quoteBox(look)
+                LiveKind.BULLET -> LiveSymbolSpan(if (range.level == 0) "•" else "–", accent)
                 LiveKind.LIST_ITEM -> LiveListItemSpan(range.level)
-                LiveKind.TASK_OPEN -> LiveSymbolSpan("☐ ")
-                LiveKind.TASK_DONE -> LiveSymbolSpan("☑ ")
+                LiveKind.TASK_OPEN -> LiveSymbolSpan("☐ ", accent)
+                LiveKind.TASK_DONE -> LiveSymbolSpan("☑ ", accent)
                 LiveKind.BLANK ->
                     LiveTypefaceSpan(Typeface.NORMAL, maxOf(blankLineScale, MIN_BLANK_LINE_SCALE))
             }
+        text.setSpan(span, range.start, range.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         // The same look as in the rendered preview
-        val extra: Any? =
-            when (range.kind) {
-                LiveKind.CODE -> LiveCodeBackgroundSpan()
-                LiveKind.QUOTE -> LiveTypefaceSpan(Typeface.ITALIC)
-                else -> null
+        when (range.kind) {
+            LiveKind.CODE -> text.setInlineCodeBox(range.start, range.end)
+            LiveKind.CODE_BLOCK ->
+                text.setSpan(
+                    codeBox(look),
+                    range.start,
+                    range.end,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+            LiveKind.HEADING ->
+                text.setSpan(
+                    HeadingSpan(range.level, look),
+                    source.lastIndexOf('\n', range.start - 1) + 1,
+                    range.end,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+            LiveKind.QUOTE ->
+                text.setSpan(
+                    LiveTypefaceSpan(Typeface.ITALIC),
+                    range.start,
+                    range.end,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+            LiveKind.LIST_ITEM -> {
+                val number = LIST_NUMBER.matchAt(source, range.start)
+                if (accent != null && number != null)
+                    text.setSpan(
+                        LiveTypefaceSpan(Typeface.NORMAL, color = accent),
+                        range.start,
+                        number.range.last + 1,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                    )
             }
-        listOfNotNull(span, extra).forEach {
-            text.setSpan(it, range.start, range.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            else -> Unit
         }
     }
 }
