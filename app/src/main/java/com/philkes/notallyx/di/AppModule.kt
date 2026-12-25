@@ -5,6 +5,7 @@ import com.philkes.notallyx.data.NotallyDatabase
 import com.philkes.notallyx.presentation.viewmodel.edit.EditActivityViewModel
 import com.philkes.notallyx.presentation.viewmodel.edit.NoteModel
 import com.philkes.notallyx.presentation.viewmodel.main.MainActivityViewModel
+import com.philkes.notallyx.presentation.viewmodel.main.OrphanedImagesViewModel
 import com.philkes.notallyx.presentation.viewmodel.main.fragment.ArchivedViewModel
 import com.philkes.notallyx.presentation.viewmodel.main.fragment.DeletedViewModel
 import com.philkes.notallyx.presentation.viewmodel.main.fragment.DisplayLabelViewModel
@@ -43,6 +44,7 @@ val workerModule = module {
 
 val viewModelModule = module {
     viewModelOf(::MainActivityViewModel)
+    viewModelOf(::OrphanedImagesViewModel)
     viewModelOf(::NotesFragmentViewModel)
     viewModelOf(::NotesViewModel)
     viewModelOf(::ArchivedViewModel)

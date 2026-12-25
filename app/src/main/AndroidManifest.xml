@@ -142,6 +142,10 @@
         <activity android:name=".presentation.activity.note.ViewImageActivity" />
 
         <activity
+            android:name=".presentation.activity.main.OrphanedImagesActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".presentation.activity.DatabaseTransitionActivity"
             android:exported="false" />
 

@@ -7,6 +7,7 @@ import com.philkes.notallyx.data.dao.duplicateNotes
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.FileAttachment
 import com.philkes.notallyx.data.model.Folder
+import com.philkes.notallyx.data.model.ListItem
 import com.philkes.notallyx.data.model.NoteViewMode
 import com.philkes.notallyx.data.model.Reminder
 import com.philkes.notallyx.data.model.Type
@@ -21,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -50,6 +52,36 @@ class AttachmentsAndCopiesTest {
             app.deleteAttachments(listOf(original))
             assertFalse(file.exists())
         }
+
+    @Test
+    fun `an image whose marker was moved to another note is kept`() =
+        runBlocking(Dispatchers.IO) {
+            val names = listOf("inline-text.png", "inline-item.png", "inline-unused.png")
+            val files = names.map { File(app.getCurrentImagesDirectory(), it) }
+            files.forEach { it.writeText("x") }
+            val dao = database.getBaseNoteDao()
+            val deleted = note(images = names.map(::image))
+            dao.insert(note(InlineImages.marker("inline-text.png", 50)))
+            val item =
+                ListItem(InlineImages.marker("inline-item.png"), false, false, 0, mutableListOf())
+            dao.insert(note(body = "").copy(type = Type.LIST, items = listOf(item)))
+
+            app.deleteAttachments(listOf(deleted))
+
+            assertEquals(listOf(true, true, false), files.map { it.exists() })
+        }
+
+    @Test
+    fun `attachment names cannot leave their folder`() {
+        val other = File(app.getCurrentImagesDirectory(), "../other.txt").apply { writeText("x") }
+
+        listOf("../other.txt", "..\\other.txt", "..", ".", "").forEach {
+            assertNull(it, app.resolveAttachmentFile(SUBFOLDER_IMAGES, it))
+        }
+        app.deleteAttachments(listOf(note(images = listOf(image("../other.txt")))))
+
+        assertTrue(other.exists())
+    }
 
     @Test
     @Config(sdk = [34], shadows = [ShadowContextImplMedia::class])

@@ -60,17 +60,34 @@ fun WorkManager.driveActivity(): Flow<DriveActivity> =
         }
     }
 
-/** @param manual also creates a backup if nothing changed since the last one */
-fun WorkManager.backUpToDriveNow(wifiOnly: Boolean, manual: Boolean) {
-    enqueueUniqueWork(NOW_WORK, ExistingWorkPolicy.REPLACE, nowRequest(wifiOnly, manual).build())
+/**
+ * @param manual also creates a backup if nothing changed since the last one, but does not start a
+ *   running one all over again
+ */
+suspend fun WorkManager.backUpToDriveNow(wifiOnly: Boolean, manual: Boolean) {
+    val isRunning = getUniqueWork(NOW_WORK).any { it.state == WorkInfo.State.RUNNING }
+    enqueueUniqueWork(
+        NOW_WORK,
+        if (manual && isRunning) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE,
+        nowRequest(wifiOnly, manual).build(),
+    )
 }
 
-fun WorkManager.backUpToDriveAfterChange(wifiOnly: Boolean) {
-    enqueueUniqueWork(
-        CHANGES_WORK,
-        ExistingWorkPolicy.REPLACE,
-        afterChangeRequest(wifiOnly).build(),
-    )
+/** A running upload is completed, the change is part of a second backup after it. */
+suspend fun WorkManager.backUpToDriveAfterChange(wifiOnly: Boolean) {
+    val works = getUniqueWork(CHANGES_WORK)
+    val policy =
+        when {
+            works.none { it.state == WorkInfo.State.RUNNING } -> ExistingWorkPolicy.REPLACE
+            works.any { it.state == WorkInfo.State.BLOCKED } -> ExistingWorkPolicy.KEEP
+            else -> ExistingWorkPolicy.APPEND_OR_REPLACE
+        }
+    enqueueUniqueWork(CHANGES_WORK, policy, afterChangeRequest(wifiOnly).build())
+}
+
+/** For changes that were not observed. A backup that is already planned includes them. */
+fun WorkManager.backUpMissedChangesToDrive(wifiOnly: Boolean) {
+    enqueueUniqueWork(CHANGES_WORK, ExistingWorkPolicy.KEEP, afterChangeRequest(wifiOnly).build())
 }
 
 /** Brings the planned backups in line with the settings, can be called any time. */
@@ -85,10 +102,7 @@ suspend fun WorkManager.applyDriveSchedule(settings: DriveScheduleSettings) {
                 .configure(settings.wifiOnly)
                 .build()
         // UPDATE has no effect on work that failed for good.
-        val hasFailed =
-            getWorkInfosForUniqueWorkFlow(PERIODIC_WORK).first().any {
-                it.state == WorkInfo.State.FAILED
-            }
+        val hasFailed = getUniqueWork(PERIODIC_WORK).any { it.state == WorkInfo.State.FAILED }
         val policy =
             if (hasFailed) ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE
             else ExistingPeriodicWorkPolicy.UPDATE
@@ -103,7 +117,14 @@ suspend fun WorkManager.applyDriveSchedule(settings: DriveScheduleSettings) {
         updateWaiting(CHANGES_WORK) { afterChangeRequest(settings.wifiOnly) }
     }
 
-    if (!settings.isConnected) {
+    val isAutomaticBackupWaiting =
+        getUniqueWork(NOW_WORK).any {
+            it.state == WorkInfo.State.ENQUEUED && DRIVE_MANUAL_TAG !in it.tags
+        }
+    if (
+        !settings.isConnected ||
+            (settings.schedule == DriveSchedule.MANUAL && isAutomaticBackupWaiting)
+    ) {
         cancelUniqueWork(NOW_WORK)
     } else {
         updateWaiting(NOW_WORK) { nowRequest(settings.wifiOnly, DRIVE_MANUAL_TAG in it.tags) }
@@ -115,11 +136,13 @@ private suspend fun WorkManager.updateWaiting(
     name: String,
     request: (WorkInfo) -> OneTimeWorkRequest.Builder,
 ) {
-    getWorkInfosForUniqueWorkFlow(name)
-        .first()
-        .filter { it.state == WorkInfo.State.ENQUEUED }
+    getUniqueWork(name)
+        .filter { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
         .forEach { updateWork(request(it).setId(it.id).build()) }
 }
+
+private suspend fun WorkManager.getUniqueWork(name: String): List<WorkInfo> =
+    getWorkInfosForUniqueWorkFlow(name).first()
 
 private fun nowRequest(wifiOnly: Boolean, manual: Boolean): OneTimeWorkRequest.Builder =
     OneTimeWorkRequest.Builder(DriveBackupWorker::class.java)

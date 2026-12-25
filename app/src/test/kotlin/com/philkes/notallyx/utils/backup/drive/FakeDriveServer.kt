@@ -55,6 +55,8 @@ class FakeDriveServer : AutoCloseable {
     /** HTTP status and Google's reason, answered to every upload. */
     var uploadError: Pair<Int, String>? = null
     var damagesUploads = false
+    var onUpload: () -> Unit = {}
+    var onFolder: () -> Unit = {}
     var now = 1_000_000L
 
     val backups
@@ -123,8 +125,10 @@ class FakeDriveServer : AutoCloseable {
                 val found = files.filter { it.kind == kind.substringBefore("'") }
                 Answer(JSONObject().put("files", JSONArray(found.map { it.toJson() })))
             }
-            request.method == "POST" && path == "/drive/v3/files" ->
+            request.method == "POST" && path == "/drive/v3/files" -> {
+                onFolder()
                 Answer(store(JSONObject(String(request.body))).toJson())
+            }
             path == "/upload/drive/v3/files" -> {
                 uploadError?.let { (status, reason) ->
                     return error(status, reason)
@@ -134,6 +138,7 @@ class FakeDriveServer : AutoCloseable {
                 Answer(200, location = "$baseUrl/$session")
             }
             request.method == "PUT" -> {
+                onUpload()
                 val content = if (damagesUploads) byteArrayOf(1, 2, 3) else request.body
                 Answer(store(sessions.getValue(id), content).toJson())
             }

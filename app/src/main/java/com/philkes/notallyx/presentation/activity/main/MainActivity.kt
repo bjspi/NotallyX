@@ -402,7 +402,7 @@ class MainActivity : LockedActivity<ActivityMainBinding>() {
     private fun backUpToDrive() {
         binding.DrawerLayout.closeDrawer(GravityCompat.START)
         if (driveBackupModel.isSetUp) {
-            driveBackupModel.backUpNow(manual = true)
+            driveBackupModel.backUpNow()
             showToast(R.string.drive_backup_requested)
         } else {
             showToast(R.string.drive_set_up_first)

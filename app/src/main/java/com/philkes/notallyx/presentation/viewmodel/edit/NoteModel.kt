@@ -47,6 +47,7 @@ import com.philkes.notallyx.utils.Cache
 import com.philkes.notallyx.utils.DatabaseNotConnectedException
 import com.philkes.notallyx.utils.Event
 import com.philkes.notallyx.utils.FileError
+import com.philkes.notallyx.utils.SUBFOLDER_IMAGES
 import com.philkes.notallyx.utils.backup.checkBackupOnSave
 import com.philkes.notallyx.utils.backup.importAudio
 import com.philkes.notallyx.utils.backup.importFile
@@ -56,10 +57,14 @@ import com.philkes.notallyx.utils.deleteAttachments
 import com.philkes.notallyx.utils.getCurrentAudioDirectory
 import com.philkes.notallyx.utils.getCurrentFilesDirectory
 import com.philkes.notallyx.utils.getCurrentImagesDirectory
+import com.philkes.notallyx.utils.getMimeType
 import com.philkes.notallyx.utils.getTempAudioFile
 import com.philkes.notallyx.utils.onNoteSaved
+import com.philkes.notallyx.utils.resolveAttachmentFile
 import com.philkes.notallyx.utils.scheduleReminder
 import java.io.File
+import java.util.Collections
+import java.util.WeakHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -116,6 +121,15 @@ open class NoteModel(
         field = MutableStateFlow<Progress?>(null)
     val eventBus: StateFlow<Event<List<FileError>>?>
         field = MutableStateFlow<Event<List<FileError>>?>(null)
+
+    init {
+        openModels.add(this)
+    }
+
+    override fun onCleared() {
+        openModels.remove(this)
+        super.onCleared()
+    }
 
     fun setViewMode(mode: NoteViewMode) {
         viewMode.value = mode
@@ -388,8 +402,29 @@ open class NoteModel(
         this.items.addAll(items)
     }
 
+    /**
+     * The marker of an image can be moved here from another note. Backups only contain attached
+     * images, and the other note may be deleted.
+     */
+    private suspend fun attachMovedImages() = attachmentMutex.withLock {
+        val attached = images.value.mapTo(HashSet()) { it.localName }
+        val moved =
+            InlineImages.find(body.toString())
+                .map { it.name }
+                .distinct()
+                .filter { name ->
+                    InlineImages.isInline(name) &&
+                        name !in attached &&
+                        app.resolveAttachmentFile(SUBFOLDER_IMAGES, name)?.exists() == true
+                }
+        if (moved.isNotEmpty()) {
+            images.value += moved.map { FileAttachment(it, it, it.getMimeType() ?: "image/webp") }
+        }
+    }
+
     suspend fun saveNote(checkBackupOnSave: Boolean = true): Long {
         return withContext(Dispatchers.IO) {
+            attachMovedImages()
             val note = getBaseNote().deepCopy()
             val original = originalNote
             val db = database.value ?: throw DatabaseNotConnectedException()
@@ -696,5 +731,18 @@ open class NoteModel(
     enum class FileType {
         IMAGE,
         ANY,
+    }
+
+    companion object {
+        private val openModels =
+            Collections.synchronizedSet(
+                Collections.newSetFromMap(WeakHashMap<NoteModel, Boolean>())
+            )
+
+        /** Images of the notes that are open in the editor, even if the text lost their marker. */
+        fun getOpenImageNames(): Set<String> =
+            synchronized(openModels) {
+                openModels.flatMapTo(HashSet()) { note -> note.images.value.map { it.localName } }
+            }
     }
 }

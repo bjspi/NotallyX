@@ -70,7 +70,8 @@ class DriveBackupSettings(
             if (preferences.driveAccount.value.isEmpty()) connect() else showMenu()
         }
         binding.DriveBackUpNow.setOnClickListener {
-            if (model.isEncryptionDecided) model.backUpNow(manual = true) else askForPassword {}
+            if (model.isEncryptionDecided) model.backUpNow()
+            else askForPassword { model.backUpNow() }
         }
         binding.DriveEncryption.Title.setText(R.string.drive_encryption)
         binding.DriveEncryption.root.setOnClickListener {

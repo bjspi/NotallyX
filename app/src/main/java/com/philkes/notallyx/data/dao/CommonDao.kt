@@ -130,7 +130,7 @@ abstract class CommonDao(private val database: NotallyDatabase) {
                 } catch (e: Exception) {
                     Log.e(
                         "Import",
-                        "Failed to import note ${original.title} (id: ${original.id}), skipping it as corrupted",
+                        "Failed to import the note with the ID ${originalIds.getOrNull(i)}, skipping it as corrupted",
                         e,
                     )
                     corrupted++

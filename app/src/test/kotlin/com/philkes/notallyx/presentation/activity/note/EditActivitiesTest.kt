@@ -11,26 +11,35 @@ import androidx.core.graphics.createBitmap
 import androidx.core.graphics.get
 import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.philkes.notallyx.R
 import com.philkes.notallyx.data.ShadowContextImplMedia
 import com.philkes.notallyx.data.imports.google.GoogleKeepImporterTest.Companion.createBaseNote
 import com.philkes.notallyx.data.model.BaseNote
+import com.philkes.notallyx.data.model.FileAttachment
+import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.data.model.NoteFormat
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.databinding.ActivityEditBinding
 import com.philkes.notallyx.presentation.activity.note.EditActivity.Companion.EXTRA_SELECTED_BASE_NOTE
 import com.philkes.notallyx.presentation.hideKeyboard
+import com.philkes.notallyx.presentation.view.note.InlineImages
+import com.philkes.notallyx.presentation.viewmodel.edit.NoteModel
 import com.philkes.notallyx.presentation.viewmodel.preference.EditAction
 import com.philkes.notallyx.presentation.widget.WidgetProvider
 import com.philkes.notallyx.test.FakeAndroidKeyStore
+import com.philkes.notallyx.test.app
 import com.philkes.notallyx.test.context
 import com.philkes.notallyx.test.createListItem
 import com.philkes.notallyx.test.database
 import com.philkes.notallyx.test.waitUntil
+import com.philkes.notallyx.utils.getCurrentImagesDirectory
+import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -97,6 +106,43 @@ class EditActivitiesTest {
         assertEquals(Type.NOTE, saved.type)
         assertEquals("Milk", saved.body)
         assertEquals(emptyList<String>(), saved.items.map { it.body })
+    }
+
+    @Test
+    fun `an old note deleted in the editor stays in the bin for the full time`() {
+        val id = insert(list("Milk").copy(modifiedTimestamp = 1_000))
+        val before = System.currentTimeMillis()
+        launch<EditListActivity>(id).use { scenario ->
+            waitFor(scenario) { it.itemField() != null }
+            scenario.onActivity {
+                NoteActionHandler(it, it.notallyModel).handleAction(EditAction.DELETE)
+            }
+            waitUntil {
+                ShadowLooper.idleMainLooper()
+                note(id)?.folder == Folder.DELETED
+            }
+        }
+        assertTrue(note(id)!!.modifiedTimestamp >= before)
+    }
+
+    @Test
+    fun `an image moved here from another note is attached on saving`() {
+        val name = "inline-moved.png"
+        File(app.getCurrentImagesDirectory(), name).writeText("x")
+        val id = insert(createBaseNote(title = "Text", body = "Body"))
+        launch<EditNoteActivity>(id).use { scenario ->
+            waitFor(scenario) { it.notallyModel.body.isNotEmpty() }
+            scenario.onActivity { it.notallyModel.body.append("\n${InlineImages.marker(name)}") }
+            scenario.onActivity { activity ->
+                activity.lifecycleScope.launch { activity.notallyModel.saveNote(false) }
+            }
+            waitUntil {
+                ShadowLooper.idleMainLooper()
+                note(id)?.images.orEmpty().isNotEmpty()
+            }
+            assertTrue(name in NoteModel.getOpenImageNames())
+        }
+        assertEquals(listOf(FileAttachment(name, name, "image/png")), note(id)!!.images)
     }
 
     @Test

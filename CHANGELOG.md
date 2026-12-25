@@ -16,9 +16,15 @@
 - Links to other notes work in Markdown notes: **Link Note** adds one, a tap opens the note, also in the home-screen widget
 - **Link Chapter** adds a link to a heading of the same Markdown note, like `[Text](#heading)`. A tap unfolds the chapter and scrolls to it
 - Automatic backup to Google Drive: sign in once, then choose when to back up, how many backups to keep and whether to wait for Wi-Fi. Backups are encrypted with the backup password unless you explicitly skip it, and can be restored on another phone. **Back up now** in the main menu or the settings starts one at any time
+- **Clean up orphaned images** in the settings lists stored images that no note shows anymore, to view them and delete the selected ones
 
 ### Fixed Bugs
 
+- Images inside the text were missing after restoring a backup
+- A note deleted from within the editor counted as deleted since its last edit, so **Auto remove deleted Notes permanently after** could remove it too early
+- An image whose place was moved to another note was lost when the first note was permanently deleted, and was missing in backups
+- Restoring a backup skipped notes that were still in the bin
+- Restoring a backup added notes with attachments a second time, although duplicates were to be skipped
 - Deleted notes were never removed automatically, even if **Auto remove deleted Notes permanently after** was set
 - Less space between the lines of long Markdown headings
 - Links in the Markdown preview could only be opened in read-only mode; in edit mode a tap opened the source instead

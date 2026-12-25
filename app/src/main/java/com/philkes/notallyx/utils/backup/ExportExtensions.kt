@@ -553,7 +553,12 @@ fun ContextWrapper.modifiedNoteBackupExists(backupPath: String): Boolean {
         ?: false
 }
 
-typealias NotesAndAttachments = Pair<Int, Int>
+/** @param missingAttachments how many of the [attachments] could not be added to the backup */
+data class NotesAndAttachments(
+    val notes: Int,
+    val attachments: Int,
+    val missingAttachments: Int = 0,
+)
 
 suspend fun ContextWrapper.exportRawDatabase(fileUri: Uri) {
     val (_, databaseCopy) = copyDatabase()
@@ -682,6 +687,7 @@ suspend fun ContextWrapper.exportAsZip(
                     }
                 } catch (exception: Exception) {
                     log(TAG, throwable = exception)
+                    missingAttachments.add("Audio: ${audio.name}")
                 } finally {
                     backupProgress?.value =
                         BackupProgress(
@@ -760,7 +766,7 @@ suspend fun ContextWrapper.exportAsZip(
         if (missingAttachments.isNotEmpty()) {
             postSkippedAttachmentsNotification(missingAttachments)
         }
-        return Pair(totalNotes, totalAttachments)
+        return NotesAndAttachments(totalNotes, totalAttachments, missingAttachments.size)
     } finally {
         try {
             temporaryDatabase?.delete()
@@ -863,20 +869,24 @@ private fun Sequence<FileAttachment>.export(
     counter: AtomicInteger,
     missingDisplayNames: MutableList<String>,
 ) {
+    fun addMissing(file: FileAttachment) {
+        val typePrefix =
+            when (subfolder) {
+                SUBFOLDER_IMAGES -> "Image"
+                SUBFOLDER_FILES -> "File"
+                else -> subfolder
+            }
+        val display = file.originalName.ifBlank { file.localName }
+        missingDisplayNames.add("$typePrefix: $display")
+    }
     forEach { file ->
         try {
             if (!backupAttachmentFile(context, zipFile, zipParameters, subfolder, file.localName)) {
-                val typePrefix =
-                    when (subfolder) {
-                        SUBFOLDER_IMAGES -> "Image"
-                        SUBFOLDER_FILES -> "File"
-                        else -> subfolder
-                    }
-                val display = file.originalName.ifBlank { file.localName }
-                missingDisplayNames.add("$typePrefix: $display")
+                addMissing(file)
             }
         } catch (exception: Exception) {
             context.log(TAG, throwable = exception)
+            addMissing(file)
         } finally {
             backupProgress?.value =
                 BackupProgress(

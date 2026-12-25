@@ -43,11 +43,17 @@ class DriveBackupWorker(
         get() = DRIVE_MANUAL_TAG in tags
 
     override suspend fun doWork(): Result {
+        // The change that started this backup may be older than the switch to manual backups.
+        if (!isManual && preferences.driveSchedule.value == DriveSchedule.MANUAL) {
+            return Result.success()
+        }
         return try {
             app.log(TAG, msg = "Starting attempt ${runAttemptCount + 1} (manual: $isManual)")
             if (isAppInForeground()) keepRunning()
             driveBackups.backUp(onlyIfChanged = !isManual)
-            context.getSystemService<NotificationManager>()?.cancel(NOTIFICATION_ID)
+            if (preferences.driveProblem.value == DriveProblem.NONE) {
+                context.getSystemService<NotificationManager>()?.cancel(NOTIFICATION_ID)
+            }
             Result.success()
         } catch (e: CancellationException) {
             throw e

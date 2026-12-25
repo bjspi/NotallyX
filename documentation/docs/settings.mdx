@@ -69,7 +69,7 @@ Keep your notes safe with automatic and manual backup options:
 - **Backups Folder**: Select a local device folder or SAF WebDAV mount for storing backups.
 - **Backup on Exit**: Automatically create a backup whenever you edit and exit a note.
 - **Periodic Backups**: Schedule automatic background backups at regular day intervals and specify the maximum number of backup files to keep.
-- **Google Drive**: Back up automatically to your own Google Drive, encrypted with your backup password.
+- **Google Drive**: Back up automatically to your own Google Drive. The backups are encrypted with your backup password, unless you explicitly choose to do without one.
 - **Export & Import Backup**: Manually export or restore your notes and attachments.
 
 For more details, see [💾 Backups](./features/backups.mdx).
@@ -98,6 +98,16 @@ To use the same app configuration across multiple devices:
 2. Scroll to the **Settings** section
 3. Tap **Export settings** to save your current configuration to a JSON file
 4. On another device, tap **Import settings** to apply the configuration
+
+## Cleaning Up Orphaned Images
+
+If you delete an image inside the text of a note, its file is kept, so that you can undo the change. Such images take up space and are part of every backup. To delete them:
+
+1. Open the app settings and tap **Clean up orphaned images** in the **Settings** section.
+2. Check the images. The list shows the size, the date and the note an image is still attached to. Tap an image to view it on the whole screen.
+3. Select the ones you no longer need, or all of them with the button at the top, and tap **Delete**.
+
+An image counts as orphaned only if no note shows it, including archived notes and those in the bin. Images of a note that is still open are not listed, close it first. Nothing is deleted without your selection.
 
 ## Store Data in Public Folder
 

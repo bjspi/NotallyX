@@ -48,7 +48,9 @@ internal fun BaseNoteDao.findDuplicateId(note: BaseNote): Long? {
     val target = content(note)
     return matches
         .firstOrNull {
-            it.type == note.type &&
+            // A note in the bin must not keep the same note from being restored
+            (it.folder != Folder.DELETED || note.folder == Folder.DELETED) &&
+                it.type == note.type &&
                 it.audios == note.audios &&
                 it.images == note.images &&
                 it.files == note.files &&
@@ -200,6 +202,13 @@ interface BaseNoteDao {
     @Query("SELECT images FROM BaseNote") fun getAllImages(): List<String>
 
     @Query("SELECT files FROM BaseNote") fun getAllFiles(): List<String>
+
+    /** Bodies and serialized list items, see [InlineImages] for the marker. */
+    @Query(
+        "SELECT body FROM BaseNote WHERE body LIKE '%(img:%' " +
+            "UNION ALL SELECT items FROM BaseNote WHERE items LIKE '%(img:%'"
+    )
+    fun getTextsWithInlineImages(): List<String>
 
     @Query("SELECT audios FROM BaseNote") fun getAllAudios(): List<String>
 

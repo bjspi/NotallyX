@@ -1,14 +1,17 @@
 package com.philkes.notallyx
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.Application
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
 import android.util.Log
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.content.getSystemService
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequest
 import androidx.work.WorkInfo
@@ -35,9 +38,12 @@ import com.philkes.notallyx.utils.backup.autoBackupOnSaveFileExists
 import com.philkes.notallyx.utils.backup.cancelAutoBackup
 import com.philkes.notallyx.utils.backup.containsNonCancelled
 import com.philkes.notallyx.utils.backup.createBackup
+import com.philkes.notallyx.utils.backup.drive.DriveBackups
+import com.philkes.notallyx.utils.backup.drive.DriveProblem
 import com.philkes.notallyx.utils.backup.drive.DriveSchedule
 import com.philkes.notallyx.utils.backup.drive.DriveScheduleSettings
 import com.philkes.notallyx.utils.backup.drive.applyDriveSchedule
+import com.philkes.notallyx.utils.backup.drive.backUpMissedChangesToDrive
 import com.philkes.notallyx.utils.backup.drive.backUpToDriveAfterChange
 import com.philkes.notallyx.utils.backup.drive.backUpToDriveNow
 import com.philkes.notallyx.utils.backup.isBackupPasswordSet
@@ -56,7 +62,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -64,8 +70,13 @@ import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.retryWhen
+import kotlinx.coroutines.flow.withIndex
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.koin.android.ext.android.inject
 import org.koin.android.ext.koin.androidContext
 import org.koin.android.ext.koin.androidLogger
 import org.koin.androidx.workmanager.koin.workManagerFactory
@@ -78,6 +89,7 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
     private val applicationScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private lateinit var preferences: NotallyXPreferences
     private var unlockReceiver: UnlockReceiver? = null
+    private val driveBackups: DriveBackups by inject()
 
     val locked = MutableStateFlow(true)
 
@@ -87,7 +99,8 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
             startKoin {
                 androidLogger(Level.DEBUG)
                 androidContext(this@NotallyXApplication)
-                workManagerFactory()
+                // The error screen has its own process, where nothing may run in the background.
+                if (isMainProcess()) workManagerFactory()
                 modules(appModules)
             }
         }
@@ -320,28 +333,49 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
             .distinctUntilChanged()
             .flatMapLatest { isEnabled -> if (isEnabled) noteChanges() else emptyFlow() }
             .conflate()
-            .catch { log(TAG, "Could not observe note changes for Google Drive", it) }
-            .collect {
-                getWorkManagerSafe()?.backUpToDriveAfterChange(preferences.driveWifiOnly.value)
+            .onEach { isObserved ->
+                val workManager = getWorkManagerSafe() ?: return@onEach
+                val wifiOnly = preferences.driveWifiOnly.value
+                if (isObserved) {
+                    workManager.backUpToDriveAfterChange(wifiOnly)
+                } else if (
+                    driveBackups.hasUnsavedChanges() &&
+                        preferences.driveProblem.value == DriveProblem.NONE
+                ) {
+                    workManager.backUpMissedChangesToDrive(wifiOnly)
+                }
                 // Auto save writes every few seconds, conflate() keeps the last change.
                 delay(DRIVE_CHANGES_INTERVAL_MILLIS)
             }
+            .retryWhen { cause, attempt ->
+                log(TAG, "Could not observe note changes for Google Drive", cause)
+                delay((attempt + 1).coerceAtMost(60) * DRIVE_RETRY_INTERVAL_MILLIS)
+                true
+            }
+            .collect()
     }
 
+    /**
+     * Emits true for every change. It starts with false, since there may be changes from before the
+     * observation, for example a checkbox in a widget that started the app, or a restored database.
+     */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private fun noteChanges(): Flow<Set<String>> =
+    private fun noteChanges(): Flow<Boolean> =
         NotallyDatabase.getDatabase(this).flatMapLatest { database ->
-            database?.invalidationTracker?.createFlow("BaseNote", "Label", emitInitialState = false)
-                ?: emptyFlow()
+            database?.invalidationTracker?.createFlow("BaseNote", "Label")?.withIndex()?.map {
+                it.index > 0
+            } ?: emptyFlow()
         }
 
     private suspend fun backUpPasswordChangesToDrive() {
         preferences.backupPassword.flow.withPrevious().collect { (previousPassword, password) ->
-            if (previousPassword == null || previousPassword == password) return@collect
             // Clearing the password later on needs a new decision.
-            if (isBackupPasswordSet(password)) preferences.driveWithoutPassword.save(false)
+            if (isBackupPasswordSet(password) && preferences.driveWithoutPassword.value) {
+                withContext(Dispatchers.IO) { preferences.driveWithoutPassword.save(false) }
+            }
+            if (previousPassword == null || previousPassword == password) return@collect
             if (preferences.driveAccount.value.isEmpty()) return@collect
-            preferences.driveFingerprint.save("")
+            withContext(Dispatchers.IO) { preferences.driveFingerprint.save("") }
             if (preferences.driveSchedule.value != DriveSchedule.MANUAL) {
                 getWorkManagerSafe()
                     ?.backUpToDriveNow(preferences.driveWifiOnly.value, manual = false)
@@ -362,9 +396,21 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
         return try {
             WorkManager.getInstance(this)
         } catch (e: Exception) {
-            // TODO: Happens when ErrorActivity is launched
+            // Happens in the process of the ErrorActivity
             null
         }
+    }
+
+    private fun isMainProcess(): Boolean {
+        val name =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) getProcessName()
+            else
+                getSystemService<ActivityManager>()
+                    ?.runningAppProcesses
+                    ?.firstOrNull { it.pid == Process.myPid() }
+                    ?.processName
+        // Other processes are named like "<package>:<name>"
+        return name?.contains(':') != true
     }
 
     private fun <T> runOnIODispatcher(block: suspend CoroutineScope.() -> T) {
@@ -391,6 +437,7 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
         const val TAG = "NotallyXApplication"
         const val AUTO_REMOVE_DELETED_NOTES = "com.philkes.notallyx.AutoRemoveDeletedNotes"
         private const val DRIVE_CHANGES_INTERVAL_MILLIS = 5_000L
+        private const val DRIVE_RETRY_INTERVAL_MILLIS = 60_000L
 
         fun isTestRunner(): Boolean {
             return Build.FINGERPRINT.equals("robolectric", ignoreCase = true)

@@ -6,8 +6,10 @@ import android.content.pm.ServiceInfo
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.ListenableWorker
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequest
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerFactory
@@ -134,6 +136,53 @@ class DriveBackupScheduleTest {
         }
 
     @Test
+    fun `without a schedule no automatic backup is left waiting`() =
+        runBlocking<Unit> {
+            workManager.backUpToDriveNow(wifiOnly = true, manual = false)
+
+            workManager.applyDriveSchedule(settings(DriveSchedule.MANUAL))
+
+            assertThat(planned()).isEmpty()
+        }
+
+    private fun workManagerWith(vararg states: WorkInfo.State): WorkManager {
+        val works = states.map { WorkInfo(UUID.randomUUID(), it, emptySet()) }
+        return mockk(relaxed = true) {
+            every { getWorkInfosForUniqueWorkFlow(any()) } returns flowOf(works)
+        }
+    }
+
+    private fun WorkManager.verifyPolicy(policy: ExistingWorkPolicy) = verify {
+        enqueueUniqueWork(any(), policy, any<OneTimeWorkRequest>())
+    }
+
+    @Test
+    fun `a running upload is not interrupted by a change or another tap`() =
+        runBlocking<Unit> {
+            workManagerWith(WorkInfo.State.RUNNING).run {
+                backUpToDriveAfterChange(wifiOnly = false)
+                verifyPolicy(ExistingWorkPolicy.APPEND_OR_REPLACE)
+            }
+            workManagerWith(WorkInfo.State.RUNNING, WorkInfo.State.BLOCKED).run {
+                backUpToDriveAfterChange(wifiOnly = false)
+                verifyPolicy(ExistingWorkPolicy.KEEP)
+            }
+            workManagerWith(WorkInfo.State.RUNNING).run {
+                backUpToDriveNow(wifiOnly = false, manual = true)
+                verifyPolicy(ExistingWorkPolicy.KEEP)
+            }
+        }
+
+    @Test
+    fun `a new password replaces a running upload`() =
+        runBlocking<Unit> {
+            workManagerWith(WorkInfo.State.RUNNING).run {
+                backUpToDriveNow(wifiOnly = false, manual = false)
+                verifyPolicy(ExistingWorkPolicy.REPLACE)
+            }
+        }
+
+    @Test
     fun `disconnecting cancels everything`() =
         runBlocking<Unit> {
             workManager.applyDriveSchedule(settings(DriveSchedule.PERIODIC))
@@ -196,6 +245,30 @@ class DriveBackupScheduleTest {
         assertThat(runWorker()).isEqualTo(ListenableWorker.Result.failure())
         assertThat(preferences.driveProblem.value).isEqualTo(DriveProblem.SIGN_IN_REQUIRED)
     }
+
+    @Test
+    fun `automatic backups stop as soon as only manual ones are wanted`() {
+        preferences.driveSchedule.save(DriveSchedule.MANUAL)
+        runWorker()
+        coVerify(exactly = 0) { driveBackups.backUp(any()) }
+
+        runWorker(tags = listOf(DRIVE_MANUAL_TAG))
+        coVerify(exactly = 1) { driveBackups.backUp(onlyIfChanged = false) }
+    }
+
+    @Test
+    fun `the network setting also applies to a backup planned during an upload`() =
+        runBlocking<Unit> {
+            val workManager = workManagerWith(WorkInfo.State.RUNNING, WorkInfo.State.BLOCKED)
+
+            workManager.applyDriveSchedule(settings(DriveSchedule.AFTER_CHANGES, wifiOnly = true))
+
+            verify {
+                workManager.updateWork(
+                    match { it.workSpec.constraints.requiredNetworkType == NetworkType.UNMETERED }
+                )
+            }
+        }
 
     @Test
     fun `only manual backups are created without changes`() {

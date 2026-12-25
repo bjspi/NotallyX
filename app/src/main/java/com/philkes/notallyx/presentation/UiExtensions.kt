@@ -1231,7 +1231,7 @@ fun Chip.setupReminderChip(
 }
 
 fun Context.exportedText(notesAndAttachments: NotesAndAttachments) =
-    "${getString(R.string.exported)} ${notesAndAttachments.first} ${if(notesAndAttachments.first == 1) getString(R.string.note) else getString(R.string.notes)} (${notesAndAttachments.second} ${getQuantityString(R.plurals.attachments, notesAndAttachments.second)})"
+    "${getString(R.string.exported)} ${notesAndAttachments.notes} ${if(notesAndAttachments.notes == 1) getString(R.string.note) else getString(R.string.notes)} (${notesAndAttachments.attachments} ${getQuantityString(R.plurals.attachments, notesAndAttachments.attachments)})"
 
 fun Context.createItemsFromNotes(list: List<BaseNote>): List<Item> {
     val pinned by lazy { Header(getString(R.string.pinned), SECTION_PINNED) }

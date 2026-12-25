@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="orphaned_images">Verwaiste Bilder</string>
+    <string name="orphaned_images_clean_up">Verwaiste Bilder aufräumen</string>
+    <string name="orphaned_images_explanation">Diese Bilder liegen noch auf dem Handy, aber keine Notiz zeigt sie mehr an. Tippe auf ein Bild, um es groß anzusehen, und wähle dann aus, was gelöscht werden soll.</string>
+    <string name="orphaned_images_none">Es gibt keine verwaisten Bilder</string>
+    <string name="orphaned_images_attached">Hängt an: %1$s</string>
+    <string name="orphaned_images_not_attached">Hängt an keiner Notiz</string>
+    <string name="orphaned_images_select">Bild auswählen</string>
+    <string name="orphaned_images_delete_message">Die Bilder werden endgültig gelöscht und fehlen dann auch in neuen Backups.</string>
+    <plurals name="orphaned_images_count">
+        <item quantity="one">%1$d Bild, %2$s</item>
+        <item quantity="other">%1$d Bilder, %2$s</item>
+    </plurals>
+    <plurals name="orphaned_images_delete">
+        <item quantity="one">%1$d Bild löschen (%2$s)</item>
+        <item quantity="other">%1$d Bilder löschen (%2$s)</item>
+    </plurals>
+    <plurals name="orphaned_images_deleted">
+        <item quantity="one">%1$d Bild gelöscht</item>
+        <item quantity="other">%1$d Bilder gelöscht</item>
+    </plurals>
+</resources>

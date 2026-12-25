@@ -3,6 +3,7 @@
     <string name="drive_account">Google-Konto</string>
     <string name="drive_connecting">Verbinde mit Google Drive</string>
     <string name="drive_connected">Verbunden. Das erste Backup startet sofort.</string>
+    <string name="drive_connected_manual">Verbunden. Tippe auf „Jetzt Backup“, um ein Backup zu erstellen.</string>
     <string name="drive_back_up_now">Jetzt Backup</string>
     <string name="drive_backup_requested">Backup in Google Drive angestoßen. Den Stand siehst du in den Einstellungen.</string>
     <string name="drive_set_up_first">Richte zuerst Google Drive ein</string>

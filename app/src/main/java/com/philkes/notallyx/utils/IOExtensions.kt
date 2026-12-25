@@ -19,6 +19,7 @@ import com.philkes.notallyx.data.model.FileAttachment
 import com.philkes.notallyx.data.model.isImage
 import com.philkes.notallyx.presentation.showToast
 import com.philkes.notallyx.presentation.view.misc.Progress
+import com.philkes.notallyx.presentation.view.note.InlineImages
 import com.philkes.notallyx.presentation.viewmodel.preference.NotallyXPreferences
 import com.philkes.notallyx.presentation.viewmodel.progress.DeleteAttachmentProgress
 import com.philkes.notallyx.presentation.widget.WidgetProvider
@@ -117,10 +118,15 @@ fun ContextWrapper.getAlternateAudioDirectory(): File {
     return if (isDataInPublicEnabled()) getPrivateAudioDirectory() else getExternalAudioDirectory()
 }
 
+/** Whether [name] stays inside the folder it is looked up in, backups can contain any name. */
+fun isPlainFileName(name: String): Boolean =
+    name.isNotBlank() && name != "." && name != ".." && name.none { it == '/' || it == '\\' }
+
 /**
  * Resolve an attachment file location by checking the current-mode directory first, then fallback.
  */
 fun ContextWrapper.resolveAttachmentFile(subfolder: String, localName: String): File? {
+    if (!isPlainFileName(localName)) return null
     val current =
         when (subfolder) {
             SUBFOLDER_IMAGES -> getCurrentImagesDirectory()
@@ -402,7 +408,14 @@ private fun ContextWrapper.getUsedAttachmentNames(): Set<String>? {
     val dao = NotallyDatabase.getDatabase(this).value?.getBaseNoteDao() ?: return null
     val files = (dao.getAllImages() + dao.getAllFiles()).flatMap { Converters.jsonToFiles(it) }
     val audios = dao.getAllAudios().flatMap { Converters.jsonToAudios(it) }
-    return files.mapTo(HashSet()) { it.localName }.apply { audios.mapTo(this) { it.name } }
+    // The marker of an image can be moved to a note that the image is not attached to.
+    val inlineImages = dao.getTextsWithInlineImages().flatMap { InlineImages.find(it) }
+    return files
+        .mapTo(HashSet()) { it.localName }
+        .apply {
+            audios.mapTo(this) { it.name }
+            inlineImages.mapTo(this) { it.name }
+        }
 }
 
 fun Context.getBackupDir() = getEmptyFolder("backup")

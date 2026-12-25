@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import com.philkes.notallyx.data.NotallyDatabase
 import com.philkes.notallyx.presentation.viewmodel.preference.NotallyXPreferences
+import com.philkes.notallyx.utils.backup.NotesAndAttachments
 import com.philkes.notallyx.utils.backup.copyDatabase
 import com.philkes.notallyx.utils.backup.exportAsZip
 import com.philkes.notallyx.utils.backup.isBackupPasswordSet
@@ -46,7 +47,14 @@ class DriveBackups(
                 preferences.driveWithoutPassword.value
 
     suspend fun connect(accessToken: String) {
-        val email = DriveApi(accessToken, baseUrl).accountEmail()
+        val email =
+            try {
+                DriveApi(accessToken, baseUrl).accountEmail()
+            } catch (e: DriveHttpException) {
+                // Otherwise the next attempt gets the same token again.
+                if (e.status == 401) authorization.forgetToken(accessToken)
+                throw e
+            }
         withContext(Dispatchers.IO) {
             forgetLastBackup()
             preferences.driveAccount.save(email)
@@ -67,6 +75,13 @@ class DriveBackups(
         preferences.driveProblem.save(DriveProblem.NONE)
     }
 
+    /** Waits for a running backup. */
+    suspend fun hasUnsavedChanges(): Boolean = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            isConnected && databaseFingerprint() != preferences.driveFingerprint.value
+        }
+    }
+
     /** @param onlyIfChanged skips the upload when the notes are the same as in the last backup */
     suspend fun backUp(onlyIfChanged: Boolean) = mutex.withLock {
         withContext(Dispatchers.IO) { createBackup(onlyIfChanged) }
@@ -75,7 +90,11 @@ class DriveBackups(
     private suspend fun createBackup(onlyIfChanged: Boolean) {
         val account = preferences.driveAccount.value
         if (account.isEmpty()) return
-        if (!isEncryptionDecided) throw DriveException(DriveProblem.PASSWORD_MISSING)
+        // Read before the check, so that a password removed later does not lead to a plain backup.
+        val password = preferences.backupPassword.value
+        if (!isBackupPasswordSet(password) && !preferences.driveWithoutPassword.value) {
+            throw DriveException(DriveProblem.PASSWORD_MISSING)
+        }
 
         val zip = File.createTempFile("drive", ".zip", app.cacheDir)
         try {
@@ -83,49 +102,67 @@ class DriveBackups(
             val fingerprint = localStep { databaseFingerprint() }
             if (onlyIfChanged && fingerprint == preferences.driveFingerprint.value) {
                 app.log(TAG, msg = "Nothing changed since the last backup, skipping the backup")
-                preferences.driveProblem.save(DriveProblem.NONE)
+                // Google was not asked, so a missing sign-in or full storage may still persist.
+                if (preferences.driveProblem.value.isTemporary) {
+                    preferences.driveProblem.save(DriveProblem.NONE)
+                }
                 return
             }
-            val (notes, _) =
-                localStep {
-                    app.exportAsZip(
-                        Uri.fromFile(zip),
-                        compress = true,
-                        password = preferences.backupPassword.value,
-                    )
-                }
-            app.log(TAG, msg = "Uploading a backup with $notes notes (${zip.length()} bytes)")
-            val isUploaded = withDrive(account) { it.replaceOldest(zip, notes) }
+            val exported = localStep {
+                app.exportAsZip(Uri.fromFile(zip), compress = true, password = password)
+            }
+            app.log(
+                TAG,
+                msg =
+                    "Uploading a backup with ${exported.notes} notes, ${exported.missingAttachments} missing attachments (${zip.length()} bytes)",
+            )
+            val isUploaded = withDrive(account) { it.replaceOldest(zip, exported, password) }
             if (preferences.driveAccount.value != account) return
             if (isUploaded) preferences.driveLastBackup.save(System.currentTimeMillis())
-            preferences.driveFingerprint.save(fingerprint)
+            // Another password needs another backup, even if the notes stay the same.
+            if (preferences.backupPassword.value == password) {
+                preferences.driveFingerprint.save(fingerprint)
+            }
             preferences.driveProblem.save(DriveProblem.NONE)
         } finally {
             zip.delete()
         }
     }
 
-    private suspend fun DriveApi.replaceOldest(zip: File, notes: Int): Boolean {
+    private suspend fun DriveApi.replaceOldest(
+        zip: File,
+        exported: NotesAndAttachments,
+        password: String,
+    ): Boolean {
         val existing = listBackups()
-        if (notes == 0 && existing.isNotEmpty()) {
+        if (exported.notes == 0 && existing.isNotEmpty()) {
             app.log(TAG, msg = "There are no notes but previous backups, skipping the backup")
             return false
+        }
+        val folderId = findOrCreateFolder()
+        // Checked at the last moment, the user may just have set a password.
+        if (preferences.backupPassword.value != password) {
+            app.log(TAG, msg = "The password was changed during the backup, trying it again")
+            throw DriveException(DriveProblem.EXPORT_FAILED)
         }
         val uploaded =
             upload(
                 file = zip,
                 name = "NotallyX_Backup_${fileTimestamp()}.zip",
-                folderId = findOrCreateFolder(),
+                folderId = folderId,
                 installation = installationId(),
                 device = Build.MODEL.orEmpty().take(40),
-                notes = notes,
+                notes = exported.notes,
+                missingAttachments = exported.missingAttachments,
             )
         if (uploaded.size != zip.length() || uploaded.md5 != zip.md5()) {
             delete(uploaded.id)
             throw IOException("The uploaded backup differs from the local one")
         }
         app.log(TAG, msg = "Uploaded and verified the backup '${uploaded.name}'")
-        deleteOldBackups(existing + uploaded)
+        // The first backup after connecting keeps the others: nobody has checked yet whether this
+        // phone holds all notes. Disconnecting during the upload has the same effect.
+        if (preferences.driveLastBackup.value > 0) deleteOldBackups(existing + uploaded)
         return true
     }
 
@@ -203,8 +240,9 @@ class DriveBackups(
 }
 
 /**
- * The newest backups are always kept. Of the older ones, only the last of a day comes first, so
- * that many backups on one day do not push out all previous days.
+ * The newest backups are always kept. After them the last one of each earlier day comes first, so
+ * that many backups on one day do not push out all previous days. If attachments are missing in the
+ * newest backups, the last complete one is kept as well, even beyond [max].
  */
 internal fun backupsToDelete(
     backups: List<DriveBackup>,
@@ -213,12 +251,14 @@ internal fun backupsToDelete(
 ): List<DriveBackup> {
     if (backups.size <= max) return emptyList()
     val newestFirst = backups.sortedByDescending { it.createdAt }
+    fun day(backup: DriveBackup): Pair<Int, Int> {
+        val calendar = Calendar.getInstance(timeZone).apply { timeInMillis = backup.createdAt }
+        return calendar.get(Calendar.YEAR) to calendar.get(Calendar.DAY_OF_YEAR)
+    }
     val newest = newestFirst.take((max / 2).coerceIn(1, 3))
-    val lastOfEachDay =
-        newestFirst.drop(newest.size).distinctBy { backup ->
-            val calendar = Calendar.getInstance(timeZone).apply { timeInMillis = backup.createdAt }
-            calendar.get(Calendar.YEAR) to calendar.get(Calendar.DAY_OF_YEAR)
-        }
-    val kept = (newest + lastOfEachDay + newestFirst).distinct().take(max).toSet()
-    return newestFirst.filterNot { it in kept }
+    val newestDays = newest.map(::day)
+    val lastOfEarlierDays = newestFirst.filter { day(it) !in newestDays }.distinctBy(::day)
+    val kept = (newest + lastOfEarlierDays + newestFirst).distinct().take(max)
+    val lastComplete = newestFirst.firstOrNull { it.missingAttachments == 0 }
+    return newestFirst.filterNot { it in kept || it == lastComplete }
 }

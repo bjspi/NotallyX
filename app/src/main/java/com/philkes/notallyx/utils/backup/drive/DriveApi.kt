@@ -38,6 +38,8 @@ data class DriveBackup(
     val installation: String?,
     val device: String?,
     val notes: Int?,
+    /** Attachments that belong to the notes but were not found on the phone. */
+    val missingAttachments: Int = 0,
 )
 
 class DriveHttpException(val status: Int, val reason: String?, message: String) :
@@ -93,6 +95,7 @@ class DriveApi(private val accessToken: String, private val baseUrl: String = GO
         installation: String,
         device: String,
         notes: Int,
+        missingAttachments: Int,
     ): DriveBackup {
         val metadata =
             JSONObject()
@@ -105,7 +108,8 @@ class DriveApi(private val accessToken: String, private val baseUrl: String = GO
                         .put("kind", "backup")
                         .put("installation", installation)
                         .put("device", device)
-                        .put("notes", notes.toString()),
+                        .put("notes", notes.toString())
+                        .put("missingAttachments", missingAttachments.toString()),
                 )
         val start =
             url("upload/drive/v3/files", "uploadType" to "resumable", "fields" to FILE_FIELDS)
@@ -221,6 +225,7 @@ private fun JSONObject.toDriveBackup(): DriveBackup {
         installation = property("installation"),
         device = property("device"),
         notes = property("notes")?.toIntOrNull(),
+        missingAttachments = property("missingAttachments")?.toIntOrNull() ?: 0,
     )
 }
 

@@ -395,6 +395,8 @@ class NoteActionHandler(
                 putExtra(EditActivity.EXTRA_FOLDER_TO, toFolder.name)
             }
         notallyModel.folder = toFolder
+        // The bin is emptied by this date, see AutoRemoveDeletedNotesWorker
+        if (toFolder == Folder.DELETED) notallyModel.modifiedTimestamp = System.currentTimeMillis()
         activity.setResult(AppCompatActivity.RESULT_OK, resultIntent)
         activity.finish()
     }

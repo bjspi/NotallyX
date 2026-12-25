@@ -7,7 +7,7 @@ import org.junit.Test
 
 class BackupsToDeleteTest {
 
-    private fun backup(day: Int, hour: Int) =
+    private fun backup(day: Int, hour: Int, missingAttachments: Int = 0) =
         DriveBackup(
             id = "day $day, $hour:00",
             name = "",
@@ -18,6 +18,7 @@ class BackupsToDeleteTest {
             installation = null,
             device = null,
             notes = null,
+            missingAttachments = missingAttachments,
         )
 
     private fun kept(backups: List<DriveBackup>, max: Int): List<DriveBackup> =
@@ -35,9 +36,11 @@ class BackupsToDeleteTest {
         val today = (8..20).map { backup(5, it) }
         assertThat(kept(earlierDays + today, max = 6))
             .containsExactlyInAnyOrderElementsOf(
-                listOf(backup(5, 20), backup(5, 19), backup(5, 18), backup(5, 17)) +
-                    listOf(backup(4, 20), backup(3, 20))
+                listOf(backup(5, 20), backup(5, 19), backup(5, 18)) +
+                    listOf(backup(4, 20), backup(3, 20), backup(2, 20))
             )
+        assertThat(kept(earlierDays + today, max = 2))
+            .containsExactlyInAnyOrder(backup(5, 20), backup(4, 20))
     }
 
     @Test
@@ -50,5 +53,14 @@ class BackupsToDeleteTest {
     fun `a single backup is always the newest one`() {
         val backups = listOf(backup(1, 8), backup(2, 8), backup(3, 8))
         assertThat(kept(backups, max = 1)).containsExactly(backup(3, 8))
+    }
+
+    @Test
+    fun `the last complete backup is kept as long as newer ones miss attachments`() {
+        val incomplete = listOf(backup(3, 8, 1), backup(4, 8, 2))
+        val backups = listOf(backup(1, 8), backup(2, 8)) + incomplete
+        assertThat(kept(backups, max = 1)).containsExactly(backup(2, 8), backup(4, 8, 2))
+
+        assertThat(kept(backups + backup(5, 8), max = 1)).containsExactly(backup(5, 8))
     }
 }

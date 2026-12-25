@@ -318,6 +318,13 @@
           layout="@layout/preference" />
 
         <TextView
+          android:id="@+id/OrphanedImages"
+          style="@style/Preference"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:text="@string/orphaned_images_clean_up" />
+
+        <TextView
           android:id="@+id/ClearData"
           style="@style/Preference"
           android:layout_width="match_parent"

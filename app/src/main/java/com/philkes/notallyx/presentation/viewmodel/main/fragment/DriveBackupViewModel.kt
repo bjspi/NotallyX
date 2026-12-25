@@ -66,8 +66,11 @@ class DriveBackupViewModel(
     fun connect(accessToken: String, onConnected: () -> Unit) {
         launchWithProgress(R.string.drive_connecting) {
             driveBackups.connect(accessToken)
-            backUpNow(manual = false)
-            app.showToast(R.string.drive_connected)
+            startAutomaticBackup()
+            val isManual = preferences.driveSchedule.value == DriveSchedule.MANUAL
+            app.showToast(
+                if (isManual) R.string.drive_connected_manual else R.string.drive_connected
+            )
             onConnected()
         }
     }
@@ -82,8 +85,11 @@ class DriveBackupViewModel(
             withContext(Dispatchers.IO) {
                 preferences.driveWithoutPassword.save(password == null)
                 password?.let { preferences.backupPassword.save(it) }
+                if (preferences.driveProblem.value == DriveProblem.PASSWORD_MISSING) {
+                    preferences.driveProblem.save(DriveProblem.NONE)
+                }
             }
-            if (driveBackups.isConnected) backUpNow(manual = false)
+            if (driveBackups.isConnected) startAutomaticBackup()
             onDecided()
         }
     }
@@ -92,7 +98,7 @@ class DriveBackupViewModel(
         viewModelScope.launch {
             withContext(Dispatchers.IO) { preferences.driveSchedule.save(schedule) }
             // Earlier changes were not observed.
-            if (schedule == DriveSchedule.AFTER_CHANGES) backUpNow(manual = false)
+            if (schedule == DriveSchedule.AFTER_CHANGES) startAutomaticBackup()
         }
     }
 
@@ -104,8 +110,15 @@ class DriveBackupViewModel(
         viewModelScope.launch(Dispatchers.IO) { preference.save(value) }
     }
 
-    fun backUpNow(manual: Boolean) {
-        workManager.backUpToDriveNow(preferences.driveWifiOnly.value, manual)
+    fun backUpNow() {
+        viewModelScope.launch {
+            workManager.backUpToDriveNow(preferences.driveWifiOnly.value, manual = true)
+        }
+    }
+
+    private suspend fun startAutomaticBackup() {
+        if (preferences.driveSchedule.value == DriveSchedule.MANUAL) return
+        workManager.backUpToDriveNow(preferences.driveWifiOnly.value, manual = false)
     }
 
     fun loadBackups() {

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.view.View
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.CompoundButton
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.isVisible
@@ -187,6 +188,24 @@ class DriveBackupSettingsTest {
             val dialog = ShadowDialog.getLatestDialog() as AlertDialog
             assertThat(dialog.findViewById<View>(R.id.Password)).isNotNull()
             assertThat(manualBackups()).isEmpty()
+        }
+    }
+
+    @Test
+    fun `the backup starts once the password is decided, also without a schedule`() {
+        preferences.driveAccount.save("me@example.com")
+        preferences.driveSchedule.save(DriveSchedule.MANUAL)
+        withSettings { activity ->
+            activity.findViewById<View>(R.id.DriveBackUpNow).performClick()
+            idleMainLooper()
+            val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+            dialog.findViewById<CompoundButton>(R.id.WithoutPassword)!!.performClick()
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            repeat(100) {
+                idleMainLooper()
+                if (manualBackups().isEmpty()) Thread.sleep(20)
+            }
+            assertThat(manualBackups()).hasSize(1)
         }
     }
 

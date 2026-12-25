@@ -4,6 +4,7 @@
     <string name="drive_account">Google account</string>
     <string name="drive_connecting">Connecting to Google Drive</string>
     <string name="drive_connected">Connected. The first backup starts right away.</string>
+    <string name="drive_connected_manual">Connected. Tap “Back up now” to create a backup.</string>
     <string name="drive_back_up_now">Back up now</string>
     <string name="drive_backup_requested">Backup to Google Drive requested. Its state is shown in the settings.</string>
     <string name="drive_set_up_first">Set up Google Drive first</string>

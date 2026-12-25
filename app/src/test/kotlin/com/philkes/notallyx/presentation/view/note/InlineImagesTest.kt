@@ -57,6 +57,17 @@ class InlineImagesTest {
     }
 
     @Test
+    fun renamedImagesKeepTheirSizeAndCrop() {
+        val crop = RectF(0f, 0.25f, 1f, 0.75f)
+        val text = "One\n${InlineImages.marker("a.jpg", 50, crop)}\n![](img:b.jpg)"
+
+        assertEquals(
+            "One\n${InlineImages.marker("c.jpg", 50, crop)}\n![](img:b.jpg)",
+            InlineImages.renameImages(text, mapOf("a.jpg" to "c.jpg")),
+        )
+    }
+
+    @Test
     fun markdownKeepsTheMarkerForRendering() {
         val crop = RectF(0f, 0.25f, 1f, 0.75f)
         val marker = InlineImages.marker("a.jpg", 30, crop)

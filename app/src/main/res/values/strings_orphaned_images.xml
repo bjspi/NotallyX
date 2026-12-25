@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="orphaned_images">Orphaned images</string>
+    <string name="orphaned_images_clean_up">Clean up orphaned images</string>
+    <string name="orphaned_images_explanation">These images are stored on the phone, but no note shows them anymore. Tap an image to view it, then select the ones to delete.</string>
+    <string name="orphaned_images_none">There are no orphaned images</string>
+    <string name="orphaned_images_attached">Attached to: %1$s</string>
+    <string name="orphaned_images_not_attached">Not attached to any note</string>
+    <string name="orphaned_images_select">Select image</string>
+    <string name="orphaned_images_delete_message">The images are deleted forever and are missing from new backups too.</string>
+    <plurals name="orphaned_images_count">
+        <item quantity="one">%1$d image, %2$s</item>
+        <item quantity="other">%1$d images, %2$s</item>
+    </plurals>
+    <plurals name="orphaned_images_delete">
+        <item quantity="one">Delete %1$d image (%2$s)</item>
+        <item quantity="other">Delete %1$d images (%2$s)</item>
+    </plurals>
+    <plurals name="orphaned_images_deleted">
+        <item quantity="one">%1$d image deleted</item>
+        <item quantity="other">%1$d images deleted</item>
+    </plurals>
+</resources>

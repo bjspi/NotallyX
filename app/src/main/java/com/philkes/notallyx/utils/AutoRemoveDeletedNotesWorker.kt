@@ -3,6 +3,7 @@ package com.philkes.notallyx.utils
 import android.content.Context
 import android.content.ContextWrapper
 import android.util.Log
+import androidx.room.withTransaction
 import androidx.work.CoroutineWorker
 import androidx.work.ListenableWorker
 import androidx.work.WorkerParameters
@@ -11,7 +12,6 @@ import com.philkes.notallyx.data.model.Converters
 import com.philkes.notallyx.presentation.format
 import com.philkes.notallyx.presentation.viewmodel.preference.NotallyXPreferences
 import java.util.Date
-import kotlin.collections.isNotEmpty
 
 class AutoRemoveDeletedNotesWorker(
     private val context: Context,
@@ -50,18 +50,19 @@ suspend fun ContextWrapper.removeOldDeletedNotes(
     val baseNoteDao = database.getBaseNoteDao()
 
     return try {
-        val ids = baseNoteDao.getDeletedNoteIdsOlderThan(before)
+        // A note that is restored from the bin in the meantime must not be deleted.
+        val (ids, attachments) =
+            database.withTransaction {
+                val ids = baseNoteDao.getDeletedNoteIdsOlderThan(before)
+                val files = baseNoteDao.getImages(ids) + baseNoteDao.getFiles(ids)
+                val attachments =
+                    files.flatMap { json -> Converters.jsonToFiles(json) } +
+                        baseNoteDao.getAudios(ids).flatMap { json -> Converters.jsonToAudios(json) }
+                baseNoteDao.delete(ids)
+                ids to attachments
+            }
         if (ids.isNotEmpty()) {
-            val imageStrings = baseNoteDao.getImages(ids)
-            val fileStrings = baseNoteDao.getFiles(ids)
-            val audioStrings = baseNoteDao.getAudios(ids)
-
-            val images = imageStrings.flatMap { json -> Converters.jsonToFiles(json) }
-            val files = fileStrings.flatMap { json -> Converters.jsonToFiles(json) }
-            val audios = audioStrings.flatMap { json -> Converters.jsonToAudios(json) }
-
-            baseNoteDao.delete(ids)
-            deleteAttachments(images + files + audios, ids)
+            deleteAttachments(attachments, ids)
             log(
                 AutoRemoveDeletedNotesWorker.TAG,
                 msg = "Auto removed ${ids.size} deleted notes after $days days",

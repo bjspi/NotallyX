@@ -41,6 +41,7 @@ import com.philkes.notallyx.databinding.FragmentSettingsBinding
 import com.philkes.notallyx.presentation.activity.DatabaseAction
 import com.philkes.notallyx.presentation.activity.DatabaseTransitionActivity
 import com.philkes.notallyx.presentation.activity.main.MainActivity
+import com.philkes.notallyx.presentation.activity.main.OrphanedImagesActivity
 import com.philkes.notallyx.presentation.dp
 import com.philkes.notallyx.presentation.format
 import com.philkes.notallyx.presentation.getQuantityStringPlain
@@ -1011,6 +1012,10 @@ class SettingsFragment : Fragment() {
                 },
             ) { newValue ->
                 model.savePreference(autoSaveAfterIdleTime, newValue)
+            }
+
+            OrphanedImages.setOnClickListener {
+                startActivity(Intent(requireContext(), OrphanedImagesActivity::class.java))
             }
 
             ClearData.setOnClickListener {

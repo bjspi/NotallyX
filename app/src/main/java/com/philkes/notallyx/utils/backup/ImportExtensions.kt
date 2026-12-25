@@ -31,6 +31,7 @@ import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.data.model.parseToColorString
 import com.philkes.notallyx.presentation.showToast
 import com.philkes.notallyx.presentation.view.misc.Progress
+import com.philkes.notallyx.presentation.view.note.InlineImages
 import com.philkes.notallyx.presentation.viewmodel.edit.NoteModel.FileType
 import com.philkes.notallyx.presentation.viewmodel.preference.NotallyXPreferences
 import com.philkes.notallyx.utils.FileError
@@ -45,16 +46,20 @@ import com.philkes.notallyx.utils.getCurrentAudioDirectory
 import com.philkes.notallyx.utils.getCurrentFilesDirectory
 import com.philkes.notallyx.utils.getCurrentImagesDirectory
 import com.philkes.notallyx.utils.getFileName
+import com.philkes.notallyx.utils.isPlainFileName
 import com.philkes.notallyx.utils.log
 import com.philkes.notallyx.utils.mimeTypeToFileExtension
 import com.philkes.notallyx.utils.pinAndScheduleReminders
 import com.philkes.notallyx.utils.rename
+import com.philkes.notallyx.utils.resolveAttachmentFile
 import com.philkes.notallyx.utils.security.SQLCipherUtils
 import com.philkes.notallyx.utils.security.decryptDatabase
+import com.philkes.notallyx.utils.sha256Hash
 import com.philkes.notallyx.utils.toMessage
 import com.philkes.notallyx.utils.toNotallyXReminder
 import java.io.File
 import java.io.FileInputStream
+import java.io.IOException
 import java.io.InputStream
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
@@ -226,47 +231,38 @@ suspend fun ContextWrapper.importZip(
                 val imageRoot = getCurrentImagesDirectory()
                 val fileRoot = getCurrentFilesDirectory()
                 val audioRoot = getCurrentAudioDirectory()
+                val onFileImported = {
+                    progress?.value =
+                        ImportProgress(
+                            current.getAndIncrement(),
+                            total,
+                            stage = ImportStage.IMPORT_FILES,
+                        )
+                }
+                val images = AttachmentImport(this@importZip, zipFile, SUBFOLDER_IMAGES, imageRoot)
+                val files = AttachmentImport(this@importZip, zipFile, SUBFOLDER_FILES, fileRoot)
+                val audios = AttachmentImport(this@importZip, zipFile, SUBFOLDER_AUDIOS, audioRoot)
                 baseNotes.forEach { baseNote ->
-                    importFiles(
-                        baseNote.images,
-                        SUBFOLDER_IMAGES,
-                        imageRoot,
-                        zipFile,
-                        current,
-                        total,
-                        progress,
-                    )
-                    importFiles(
-                        baseNote.files,
-                        SUBFOLDER_FILES,
-                        fileRoot,
-                        zipFile,
-                        current,
-                        total,
-                        progress,
-                    )
-                    baseNote.audios.forEach { audio ->
-                        try {
-                            val audioFilePath = "$SUBFOLDER_AUDIOS/${audio.name}"
-                            val entry = zipFile.getFileHeader(audioFilePath)
-                            if (entry != null) {
-                                val name = "${UUID.randomUUID()}.m4a"
-                                zipFile.extractFile(audioFilePath, audioRoot!!.path, name)
-                                audio.name = name
-                            }
-                        } catch (exception: Exception) {
-                            log(TAG, throwable = exception)
-                        } finally {
-                            progress?.value =
-                                ImportProgress(
-                                    current.getAndIncrement(),
-                                    total,
-                                    stage = ImportStage.IMPORT_FILES,
-                                )
-                        }
+                    baseNote.images.forEach {
+                        it.localName = images.import(it.localName)
+                        onFileImported()
+                    }
+                    baseNote.files.forEach {
+                        it.localName = files.import(it.localName)
+                        onFileImported()
+                    }
+                    baseNote.audios.forEach {
+                        it.name = audios.import(it.name)
+                        onFileImported()
                     }
                 }
-                import(baseNotes, originalIds, labels, corruptedNotes, checkDuplicates)
+                // A new name is as long as the old one, so the spans of the text still fit.
+                val newNames = images.newNames
+                val notes = baseNotes.map { note ->
+                    note.items.forEach { it.body = InlineImages.renameImages(it.body, newNames) }
+                    note.copy(body = InlineImages.renameImages(note.body, newNames))
+                }
+                import(notes, originalIds, labels, corruptedNotes, checkDuplicates)
             }
         databaseFolder.clearDirectory()
         showToast(toMessage(result))
@@ -302,30 +298,65 @@ private suspend fun ContextWrapper.import(
     return importResult
 }
 
-private fun ContextWrapper.importFiles(
-    files: List<FileAttachment>,
-    subFolder: String,
-    localFolder: File?,
-    zipFile: ZipFile,
-    current: AtomicInteger,
-    total: Int,
-    importingBackup: MutableStateFlow<Progress?>? = null,
+/**
+ * Extracts the attachments of one [subfolder] under the name they had, because the text of a note
+ * refers to its images by name and the check for duplicate notes compares the names.
+ */
+private class AttachmentImport(
+    private val context: ContextWrapper,
+    private val zipFile: ZipFile,
+    private val subfolder: String,
+    private val folder: File?,
 ) {
-    files.forEach { file ->
-        try {
-            val entry = zipFile.getFileHeader("$subFolder/${file.localName}")
-            if (entry != null) {
-                val extension = file.localName.substringAfterLast(".")
-                val name = "${UUID.randomUUID()}.$extension"
-                zipFile.extractFile("$subFolder/${file.localName}", localFolder!!.path, name)
-                file.localName = name
+    private val names = HashMap<String, String>()
+
+    /** Attachments whose name already belongs to a different file. */
+    val newNames: Map<String, String>
+        get() = names.filter { (name, newName) -> name != newName }
+
+    /** @return name of the file in the app, several notes can share one */
+    fun import(name: String): String =
+        names.getOrPut(name) {
+            val nameWithoutFile = if (isPlainFileName(name)) name else UUID.randomUUID().toString()
+            try {
+                extract(name) ?: nameWithoutFile
+            } catch (e: Exception) {
+                context.log(TAG, throwable = e)
+                nameWithoutFile
             }
-        } catch (e: Exception) {
-            log(TAG, throwable = e)
-        } finally {
-            importingBackup?.value =
-                ImportProgress(current.getAndIncrement(), total, stage = ImportStage.IMPORT_FILES)
         }
+
+    private fun extract(name: String): String? {
+        val path = "$subfolder/$name"
+        if (zipFile.getFileHeader(path) == null) return null
+        val folder = requireNotNull(folder) { "The folder '$subfolder' is not available" }
+        // Only a complete file gets its name, the app can be stopped at any time.
+        val extracted = File(folder, ".import")
+        try {
+            zipFile.extractFile(path, folder.path, extracted.name)
+            val newName = if (isFree(name, extracted)) name else nameByContent(name, extracted)
+            if (context.resolveAttachmentFile(subfolder, newName)?.exists() != true) {
+                val file = File(folder, newName)
+                if (!extracted.renameTo(file)) throw IOException("Could not create '$file'")
+            }
+            return newName
+        } finally {
+            extracted.delete()
+        }
+    }
+
+    /** Whether no other file has this [name]. */
+    private fun isFree(name: String, extracted: File): Boolean {
+        if (!isPlainFileName(name)) return false
+        val existing = context.resolveAttachmentFile(subfolder, name)?.takeIf { it.exists() }
+        return existing == null || existing.sha256Hash().contentEquals(extracted.sha256Hash())
+    }
+
+    /** Restoring the same backup again leads to the same name. */
+    private fun nameByContent(name: String, extracted: File): String {
+        val prefix = if (InlineImages.isInline(name)) InlineImages.FILE_PREFIX else ""
+        val extension = name.substringAfterLast('.', "").filter { it.isLetterOrDigit() }
+        return "$prefix${UUID.nameUUIDFromBytes(extracted.sha256Hash())}.$extension"
     }
 }
 

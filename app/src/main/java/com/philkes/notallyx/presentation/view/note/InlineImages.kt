@@ -157,6 +157,16 @@ object InlineImages {
         return position to insertion
     }
 
+    /** Lets the markers in [text] show their images under a new name. */
+    fun renameImages(text: String, newNames: Map<String, String>): String =
+        if (newNames.isEmpty()) text
+        else
+            MARKER.replace(text) { match ->
+                val name = match.groupValues[1]
+                newNames[name]?.let { match.value.replace(SCHEME + name, SCHEME + it) }
+                    ?: match.value
+            }
+
     /** Removes every marker of the given images, together with the line it occupies. */
     fun removeMarkers(text: CharSequence, names: Collection<String>): CharSequence? {
         val images = find(text).filter { it.name in names }
